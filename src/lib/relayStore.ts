@@ -18,6 +18,19 @@ export interface RelayState {
 const RELAYS_STORAGE_KEY = 'iris-chat-relays'
 const SHOW_CONNECTIVITY_KEY = 'iris-chat-show-connectivity'
 
+function isValidRelayUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length > 2048) return false
+  try {
+    const url = new URL(raw)
+    const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
+    if (url.protocol !== 'wss:' && !(url.protocol === 'ws:' && loopback)) return false
+    if (url.username || url.password || url.hash) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Normalize relay URL (remove trailing slash)
 function normalizeRelayUrl(url: string): string {
   return url.replace(/\/$/, '')
@@ -34,7 +47,7 @@ function loadRelays(): Pick<RelayState, 'relays' | 'defaults'> {
     const stored = localStorage.getItem(RELAYS_STORAGE_KEY)
     if (stored !== null) {
       const parsed = JSON.parse(stored)
-      return { relays: new Set(Array.isArray(parsed) && parsed.every(url => typeof url === 'string') ? parsed : []), defaults: false }
+      return { relays: new Set(Array.isArray(parsed) && parsed.every(isValidRelayUrl) ? parsed : []), defaults: false }
     }
   } catch {
     // Unknown saved policy must not silently enable public relays.
@@ -94,6 +107,7 @@ function createRelayStore() {
     },
 
     addRelay(url: string) {
+      if (!isValidRelayUrl(url)) return
       update(state => {
         if (state.relays.has(url)) return state
         const newRelays = new Set(state.relays)

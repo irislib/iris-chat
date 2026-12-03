@@ -13,7 +13,9 @@ type LinkInvitePayload = {
   ownerPubkey?: string
 }
 
-function parseInvitePayload(url: string): { purpose?: string; owner?: string } | null {
+const HEX_64 = /^[0-9a-f]{64}$/i
+
+function parseInvitePayload(url: string): { purpose?: string; owner?: string; inviter?: string; ephemeralKey?: string; sharedSecret?: string } | null {
   try {
     const parsed = new URL(url)
     const rawHash = invitePayloadFromHash(parsed.hash)
@@ -21,6 +23,14 @@ function parseInvitePayload(url: string): { purpose?: string; owner?: string } |
     const decoded = decodeURIComponent(rawHash)
     const data = JSON.parse(decoded) as Record<string, unknown>
     if (!data || typeof data !== 'object') return null
+    const inviter = typeof data.inviter === 'string' ? data.inviter : undefined
+    const sharedSecret = typeof data.sharedSecret === 'string' ? data.sharedSecret : undefined
+    const ephemeralKey =
+      typeof data.ephemeralKey === 'string'
+        ? data.ephemeralKey
+        : typeof data.inviterEphemeralPublicKey === 'string'
+          ? data.inviterEphemeralPublicKey
+          : undefined
     return {
       purpose: typeof data.purpose === 'string' ? data.purpose : undefined,
       owner:
@@ -29,6 +39,9 @@ function parseInvitePayload(url: string): { purpose?: string; owner?: string } |
           : typeof data.ownerPubkey === 'string'
             ? data.ownerPubkey
             : undefined,
+      inviter,
+      ephemeralKey,
+      sharedSecret,
     }
   } catch {
     return null
@@ -62,6 +75,7 @@ function normalizeInvitePayload(raw: string): string | null {
         : undefined
 
   if (data.version !== 2 || !inviter || !sharedSecret || !ephemeralKey) return null
+  if (!HEX_64.test(inviter) || !HEX_64.test(sharedSecret) || !HEX_64.test(ephemeralKey)) return null
 
   const payload: Record<string, string | number> = {
     version: data.version,
@@ -149,8 +163,12 @@ export function parseLinkInviteInput(
     const tryParse = (candidate: string): Invite | null => {
       try {
         const payload = parseInvitePayload(candidate)
-        if (payload?.purpose && payload.purpose !== 'link') return null
-        if (payload?.owner && payload.owner !== ownerPubkey) return null
+        // Require explicit purpose === 'link' so ordinary chat invites cannot be abused for device takeover.
+        if (!payload || payload.purpose !== 'link') return null
+        if (!payload.inviter || !HEX_64.test(payload.inviter) ||
+          !payload.ephemeralKey || !HEX_64.test(payload.ephemeralKey) ||
+          !payload.sharedSecret || !HEX_64.test(payload.sharedSecret)) return null
+        if (payload.owner && (!HEX_64.test(payload.owner) || payload.owner.toLowerCase() !== ownerPubkey.toLowerCase())) return null
         return Invite.fromUrl(candidate)
       } catch {
         return null

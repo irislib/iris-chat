@@ -81,7 +81,9 @@
     <button class="btn-ghost w-full" onclick={showPaste} disabled={committing}>Paste signer link</button>
   {/if}
   {#if authUrl}
-    <a class="btn-primary block text-center w-full" href={authUrl} target="_blank" rel="noopener noreferrer">Approve in signer</a>
+    <a class="btn-primary block text-center w-full" href={authUrl} target="_blank" rel="noopener noreferrer">
+      Approve in signer ({(() => { try { return new URL(authUrl).origin } catch { return '' } })()})
+    </a>
   {/if}
   {#if error}
     <div role="alert" class="text-red-400 text-sm">{error}</div>

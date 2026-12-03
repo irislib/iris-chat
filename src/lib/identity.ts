@@ -81,24 +81,6 @@ relayStore.subscribe(state => {
   previousPolicy = policy
 })
 
-export function parseNsecFromHash(): string | null {
-  const hash = window.location.hash
-  if (!hash || hash.length < 2) return null
-
-  const nsec = hash.slice(1)
-  if (!nsec.startsWith('nsec1')) return null
-
-  try {
-    const decoded = nip19.decode(nsec)
-    if (decoded.type === 'nsec') {
-      return bytesToHex(decoded.data as Uint8Array)
-    }
-  } catch {
-    return null
-  }
-  return null
-}
-
 export function generateNewIdentity(): { privkey: string; pubkey: string; nsec: string } {
   const privkeyBytes = generateSecretKey()
   const privkey = bytesToHex(privkeyBytes)

@@ -3,6 +3,28 @@ import type { NostrEvent, NostrRuntime, RuntimeSource, RuntimeRelayStats, Runtim
 import type { WorkerPublishOptions } from './workerPublicationPolicy'
 import { serveNostrSource } from '@hashtree/worker/nostr-source-port'
 
+function isValidWorkerAuthEvent(event: unknown, relay: unknown, allowedRelays: readonly string[]): event is EventTemplate {
+  if (!event || typeof event !== 'object') return false
+  const e = event as Record<string, unknown>
+  if (e.kind !== 22242 || e.content !== '' || !Number.isSafeInteger(e.created_at) || !Array.isArray(e.tags)) return false
+  let hasChallenge = false
+  for (const tag of e.tags) {
+    if (!Array.isArray(tag) || tag.length < 2 || !tag.every(part => typeof part === 'string')) return false
+    if (tag[0] === 'challenge') hasChallenge = true
+    else if (tag[0] !== 'relay') return false
+  }
+  if (!hasChallenge) return false
+  if (relay !== undefined) {
+    if (typeof relay !== 'string') return false
+    const norm = (u: string) => u.replace(/\/+$/, '')
+    const target = norm(relay)
+    if (!allowedRelays.some(url => norm(url) === target)) return false
+    const relayTag = e.tags.find((t: string[]) => t[0] === 'relay')?.[1]
+    if (relayTag !== undefined && norm(relayTag) !== target) return false
+  }
+  return true
+}
+
 /** The UI retains keys; one worker owns relay connections, verification, and durable indexes. */
 export class NostrWorkerClient {
   private worker?: Worker
@@ -24,7 +46,12 @@ export class NostrWorkerClient {
     worker.onmessage = async ({ data }) => {
       if (this.worker !== worker) return
       if (data.type === 'sign') {
-        try { worker.postMessage({ method: 'signed', id: data.id, event: await this.sign(data.event) }) }
+        try {
+          if (!isValidWorkerAuthEvent(data.event, data.relay, [...this.relays, ...this.privateRelays])) {
+            throw new Error('Unauthorized worker signing request')
+          }
+          worker.postMessage({ method: 'signed', id: data.id, event: await this.sign(data.event) })
+        }
         catch (error) { worker.postMessage({ method: 'signed', id: data.id, error: String(error) }) }
       } else if (data.type === 'event') this.subscriptions.get(data.id)?.handlers.onEvent(data.event, data.info)
       else if (data.type === 'eose') this.subscriptions.get(data.id)?.handlers.onEose?.(data.status)

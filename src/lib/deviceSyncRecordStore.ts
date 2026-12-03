@@ -51,18 +51,25 @@ export function withDeviceControlClock<T>(owner: string,
   return operation
 }
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function projectReactionHeads(message: StoredMessage, records: DeviceSyncReaction[]): StoredMessage {
   if (message.deletedAt !== undefined) return message
-  const reactions = Object.fromEntries(Object.entries(message.reactions ?? {}).map(([emoji, authors]) => [emoji, [...authors]]))
+  const reactions: Record<string, string[]> = Object.create(null)
+  for (const [emoji, authors] of Object.entries(message.reactions ?? {})) {
+    if (!FORBIDDEN_KEYS.has(emoji) && Array.isArray(authors)) reactions[emoji] = [...authors]
+  }
   for (const record of records) {
     if (record.chatId !== message.sessionId || record.messageId !== message.id) continue
     for (const emoji of Object.keys(reactions)) {
       reactions[emoji] = reactions[emoji].filter(author => author !== record.author)
       if (!reactions[emoji].length) delete reactions[emoji]
     }
-    if (record.emoji) reactions[record.emoji] = [...(reactions[record.emoji] ?? []), record.author]
+    if (record.emoji && !FORBIDDEN_KEYS.has(record.emoji)) {
+      reactions[record.emoji] = [...(Object.hasOwn(reactions, record.emoji) ? reactions[record.emoji] : []), record.author]
+    }
   }
-  return { ...message, reactions }
+  return { ...message, reactions: { ...reactions } }
 }
 
 /** Empty emoji heads remain durable even if the target has not arrived yet. */

@@ -23,9 +23,11 @@ const parsed = new Map<string, DirectFileOffer | undefined>()
 const hex = (value: unknown, length: number): value is string =>
   typeof value === 'string' && value.length === length && /^[0-9a-f]+$/.test(value)
 
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
 export function safeDirectFilename(name: string): boolean {
   return !!name && encoder.encode(name).length <= 240 && name !== '.' && name !== '..' &&
-    !/[\p{Cc}/\\<>:"|?*]/u.test(name)
+    !/[\p{Cc}\p{Cf}/\\<>:"|?*]/u.test(name) && !/[. ]$/.test(name) && !WINDOWS_RESERVED_NAME.test(name)
 }
 
 export function parseDirectFileOffer(body: string): DirectFileOffer | undefined {

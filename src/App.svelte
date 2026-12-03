@@ -14,7 +14,7 @@
   import NotificationPrompt from './components/NotificationPrompt.svelte'
   import InstallPrompt from './components/InstallPrompt.svelte'
   import { nativeAppChatHref } from './lib/nativeApp'
-  import { identity, autoLogin, logout } from './lib/identity'
+  import { identity, autoLogin, logout, nostrClient } from './lib/identity'
   import { notificationTarget, notificationFromHash, resolveNotificationTarget, type NotificationTarget } from './lib/notificationNavigation'
   import { clearDrafts } from './lib/drafts'
   import { clearMessageRequestDecisions } from './lib/messageRequests'
@@ -29,7 +29,9 @@
   import { loadGroupsFromStorage, clearGroupData, groups, groupMessages, currentGroupId, type Group } from './lib/groups'
   import { get } from 'svelte/store'
   import { getDelegateManager, initMultiDevice, resetManagers } from './lib/privateChats'
-  import { setAttachmentAccount } from './lib/hashtree'
+  import { setAttachmentAccount, clearAttachmentCache } from './lib/hashtree'
+  import { clearPictureCache } from './lib/profilePicture'
+  import { unsubscribeFromDMNotifications, resetNotificationRuntimeState } from './lib/notifications'
   import { startDeviceSync, stopDeviceSync } from './lib/deviceSync'
   import { createDeviceSyncLifecycle } from './lib/deviceSyncLifecycle'
   import { claimForegroundOwnership } from './lib/foregroundOwner'
@@ -614,6 +616,16 @@
   $effect(() => { restoreContactNamesForNotifications($identity?.pubkey ?? null) })
   $effect(() => { setAttachmentAccount($identity?.pubkey ?? null) })
 
+  async function deleteDatabaseBestEffort(name: string): Promise<void> {
+    if (typeof indexedDB === 'undefined') return
+    await new Promise<void>(resolve => {
+      try {
+        const req = indexedDB.deleteDatabase(name)
+        req.onsuccess = req.onerror = req.onblocked = () => resolve()
+      } catch { resolve() }
+    })
+  }
+
   async function handleLogout() {
     sessionStopping = true
     const deviceClosing = deviceSyncLifecycle?.stop() ?? stopDeviceSync()
@@ -621,6 +633,9 @@
     const owner = get(identity)?.pubkey
     pendingNotification = null
     stopMessageExpirationCleanup()
+    // Unsubscribe Web Push while signer is still available so server filters are removed.
+    await unsubscribeFromDMNotifications().catch(() => {})
+    resetNotificationRuntimeState()
     await clearChatMutes()
     await clearChatPins()
     await deviceClosing
@@ -628,12 +643,31 @@
     clearGroupData()
     await resetManagers()
     logout()
+    get(nostrClient).runtime.setAccount()
     await clearChatData()
+    await clearAttachmentCache()
+    clearPictureCache()
     clearDrafts()
     closeMediaModal()
-    clearMessageRequestDecisions()
+    clearMessageRequestDecisions(owner)
     expirationStore.clear()
-    if (owner) clearFollowingCache(owner)
+    if (owner) {
+      clearFollowingCache(owner)
+      try {
+        localStorage.removeItem(`nostr-social-memory:v1:${owner}`)
+        const contactPrefix = `iris-contact-memory:v1:${owner}:`
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith(contactPrefix)) localStorage.removeItem(key)
+        }
+      } catch { /* Storage may be unavailable. */ }
+      await Promise.all([
+        deleteDatabaseBestEffort(`iris-chat-event-blocks-${owner}`),
+        deleteDatabaseBestEffort(`iris-chat-event-roots-${owner}`),
+        deleteDatabaseBestEffort(`iris-chat-event-blocks-${owner}:private-send`),
+        deleteDatabaseBestEffort(`iris-chat-event-roots-${owner}:private-send`),
+        deleteDatabaseBestEffort('iris-chat-people-graph'),
+      ])
+    }
     // Prevent a previous profile's alerts remaining after this browser signs out.
     const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined)
     await registration?.getNotifications().then(items => items.forEach(item => item.close())).catch(() => {})

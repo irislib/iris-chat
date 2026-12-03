@@ -55,9 +55,18 @@ export async function applyReactionRecord(owner: string, reaction: DeviceSyncRea
 
 export async function captureReaction(owner: string, chatId: string, rumor: Rumor, author: string, messageId: string, emoji: string): Promise<void> {
   if (rumor.id && getEventHash(rumor) !== rumor.id) return
+  if (rumor.created_at > Date.now() / 1000 + 300) return
   const targets = new Set(rumor.tags.filter(tag => tag[0] === 'e').map(tag => tag[1]))
   if (targets.size > 1) {
-    // Legacy multi-target events do not have an unambiguous typed record ID.
+    // Legacy multi-target events still require chat/group membership validation.
+    if (chatId.startsWith('group:')) {
+      const { groups } = await import('./groups')
+      const group = get(groups).get(chatId.slice(6))
+      if (!group || !group.members.includes(owner) || !group.members.includes(author)) return
+    } else {
+      const { chats } = await import('./chat')
+      if (!get(chats).has(chatId) || (author !== owner && author !== chatId)) return
+    }
     const target = await db.messages.get(messageId)
     if (target?.sessionId !== chatId) return
     const projected = projectReactionHeads(target, [{ ...controlClock(rumor), chatId, author, messageId, emoji }])
@@ -75,7 +84,7 @@ export async function captureReaction(owner: string, chatId: string, rumor: Rumo
 export async function applyGroupSettingsRecord(owner: string, settings: DeviceSyncGroupSettings, authorized = () => true): Promise<boolean> {
   const { groups } = await import('./groups')
   const group = get(groups).get(settings.groupId)
-  if (!authorized() || !group || !group.members.includes(owner) || !group.admins.includes(settings.author) || settings.createdAt > Date.now() / 1000 + 300) return false
+  if (!authorized() || !group || group.accepted === false || !group.members.includes(owner) || !group.admins.includes(settings.author) || settings.createdAt > Date.now() / 1000 + 300) return false
   const changed = await saveGroupSettingsHead(owner, settings, authorized)
   if (changed && authorized() && (await groupSettingsHead(owner, settings.groupId))?.id === settings.id) {
     const { expirationStore } = await import('./expirationStore')
@@ -115,7 +124,7 @@ export async function persistMessageWithReactions(owner: string, message: Stored
 export async function restoreGroupSettings(owner: string, groupId: string): Promise<void> {
   const { groups } = await import('./groups')
   const group = get(groups).get(groupId)
-  if (!group?.members.includes(owner)) return
+  if (!group || group.accepted === false || !group.members.includes(owner)) return
   const head = await groupSettingsHead(owner, groupId)
   if (!head || !group.admins.includes(head.author)) return
   const { expirationStore } = await import('./expirationStore')
@@ -185,8 +194,9 @@ export async function admitRecordMessages(
       candidates.map(async ({ entry }) => {
         const incoming = { ...entry.message }
         if (allowLegacy && entry.legacyReactions) {
-          const reactions: Record<string, string[]> = {}
+          const reactions: Record<string, string[]> = Object.create(null)
           for (const reaction of entry.legacyReactions) {
+            if (!reaction.emoji || reaction.emoji === '__proto__' || reaction.emoji === 'constructor' || reaction.emoji === 'prototype') continue
             if (!entry.allowedAuthors.has(reaction.author) || await hasReactionHead(owner, incoming.sessionId, incoming.id, reaction.author)) continue
             for (const emoji of Object.keys(reactions)) reactions[emoji] = reactions[emoji].filter(author => author !== reaction.author)
             ;(reactions[reaction.emoji] ??= []).push(reaction.author)

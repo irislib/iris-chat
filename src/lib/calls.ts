@@ -47,15 +47,24 @@ export async function selectCallDevice(kind: CallDeviceKind, id: string) {
   }
 }
 
+function isCallableOwner(owner: string, context: ReturnType<typeof getMessageRequestPolicyContext>): boolean {
+  if (!owner || owner === context.myPubkey || isChatRejected(owner, context)) return false
+  const chat = Array.from(get(chats).values()).find(c => c.recipientPubkey === owner)
+  // Following someone's posts does not grant permission to ring us.
+  return Boolean(chat && (context.acceptedChats[owner] || chat.messages.some(message => message.isMine)))
+}
+
 export function callOwnerForPeer(peer: string): string | undefined {
   if (!/^(02|03)[0-9a-f]{64}$/.test(peer)) return
+  const deviceKey = peer.slice(2)
   const context = getMessageRequestPolicyContext()
   try {
-    const snapshot = getNdrRuntime().getKnownAppKeysSnapshots().find(s => s.appKeys.getAllDevices().some(d => d.identityPubkey.toLowerCase() === peer.slice(2)))
-    if (!snapshot || snapshot.ownerPubkey === context.myPubkey || isChatRejected(snapshot.ownerPubkey, context)) return
-    const chat = Array.from(get(chats).values()).find(c => c.recipientPubkey === snapshot.ownerPubkey)
-    // Following someone's posts does not grant permission to ring us.
-    if (chat && (context.acceptedChats[snapshot.ownerPubkey] || chat.messages.some(message => message.isMine))) return snapshot.ownerPubkey
+    const matchingOwners = getNdrRuntime().getKnownAppKeysSnapshots()
+      .filter(s => s.appKeys.getAllDevices().some(d => d.identityPubkey.toLowerCase() === deviceKey))
+      .map(s => s.ownerPubkey)
+      .filter(owner => isCallableOwner(owner, context))
+    // Require an unambiguous eligible owner; an unrelated cached AppKeys event cannot block a contact.
+    if (matchingOwners.length === 1) return matchingOwners[0]
   } catch { /* Account has not finished loading. */ }
 }
 function stopMedia() {
@@ -72,7 +81,16 @@ function stopMedia() {
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'
 }
 export function knownCallDevices(owner: string): string[] {
-  try { return getNdrRuntime().getKnownAppKeysSnapshots().find(s => s.ownerPubkey === owner)?.appKeys.getAllDevices().map(d => d.identityPubkey).filter(p => callOwnerForPeer(`02${p}`) === owner).slice(0, 16) ?? [] } catch { return [] }
+  const context = getMessageRequestPolicyContext()
+  if (!isCallableOwner(owner, context)) return []
+  try {
+    return getNdrRuntime().getKnownAppKeysSnapshots()
+      .find(s => s.ownerPubkey === owner)
+      ?.appKeys.getAllDevices()
+      .map(d => d.identityPubkey)
+      .filter(p => /^[0-9a-f]{64}$/i.test(p) && callOwnerForPeer(`02${p.toLowerCase()}`) === owner)
+      .slice(0, 16) ?? []
+  } catch { return [] }
 }
 export function attachCalls(node: FipsNode, peers: () => string[], connect?: (owner: string) => Promise<void>, wake?: (state: CallState) => Promise<void>) {
   detachCalls()

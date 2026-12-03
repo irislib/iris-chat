@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getInviteUrl, type ChatInvite } from '../lib/chat'
+  import { getInviteUrl, parseInviteFromUrl, isLinkInvite, type ChatInvite } from '../lib/chat'
   import { copyToClipboard } from '../lib/utils'
   import QRCode from './QRCode.svelte'
   import QRScanner from './QRScanner.svelte'
@@ -13,6 +13,7 @@
 
   let showScanner = $state(false)
   let copied = $state(false)
+  let scanError = $state('')
 
   let inviteUrl = $derived(getInviteUrl(invite))
 
@@ -39,10 +40,17 @@
   }
 
   function handleScanResult(url: string) {
-    // Handle scanned invite URL
+    // Handle scanned invite URL safely without navigating to untrusted schemes/origins
     showScanner = false
-    // Navigate to the scanned URL
-    window.location.href = url
+    scanError = ''
+    const parsed = parseInviteFromUrl(url)
+    if (!parsed || isLinkInvite(parsed)) {
+      scanError = 'Invalid invite QR code'
+      return
+    }
+    const target = new URL(getInviteUrl(parsed))
+    window.location.hash = target.hash
+    onclose()
   }
 </script>
 
@@ -113,6 +121,10 @@
         {showScanner ? 'Show QR Code' : 'Scan QR Code'}
       </button>
     </div>
+
+    {#if scanError}
+      <p role="alert" class="text-xs text-red-400 text-center mt-2">{scanError}</p>
+    {/if}
 
     <p class="text-xs text-gray-500 text-center mt-4">
       Waiting for someone to join...

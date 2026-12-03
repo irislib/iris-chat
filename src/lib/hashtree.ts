@@ -64,6 +64,21 @@ let pendingStarts = 0
 export const attachmentUploadsVersion = writable(0)
 const uploadsChanged = () => attachmentUploadsVersion.update(value => value + 1)
 export const getAttachmentCache = (): AttachmentStore => attachmentCache ??= new AttachmentStore()
+export async function clearAttachmentCache(): Promise<void> {
+  const existing = attachmentCache
+  attachmentCache = undefined
+  if (existing) {
+    try { existing.close() } catch { /* ignore */ }
+    await existing.db.delete().catch(() => {})
+  } else if (typeof indexedDB !== 'undefined') {
+    await new Promise<void>(resolve => {
+      try {
+        const req = indexedDB.deleteDatabase('iris-chat-attachments')
+        req.onsuccess = req.onerror = req.onblocked = () => resolve()
+      } catch { resolve() }
+    })
+  }
+}
 export function setAttachmentAccount(owner: string | null) {
   if (activeAccount?.owner === owner) return
   activeAccount?.replication.stop(); activeAccount = undefined
@@ -270,14 +285,27 @@ export async function attachmentUploadInfo(content: string) {
   return files.map(file => ({ filename: file.filename, uploadedUrls: [...new Set(receipts.filter(row => row.nhash === file.nhash).flatMap(row => row.uploadedUrls))] }))
 }
 
+export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+export const MAX_MEDIA_BYTES = 25 * 1024 * 1024
+
+const SAFE_MEDIA_MIME_TYPES = new Set([
+  'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/bmp',
+  'video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska',
+  'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac', 'audio/mp4', 'audio/aac',
+])
+
+export function safeDecodeFilename(raw: string): string {
+  try { return decodeURIComponent(raw) } catch { return raw }
+}
+
 /**
  * Download and decrypt a file from nhash
  */
-export async function downloadFile(nhash: string): Promise<Uint8Array> {
+export async function downloadFile(nhash: string, maxBytes = MAX_DOWNLOAD_BYTES): Promise<Uint8Array> {
   const account = currentAccount(), cache = getAttachmentCache()
   const id = await cache.begin(account.owner, DEFAULT_BLOSSOM_SERVERS.filter(server => server.write).map(server => server.url), true)
   try {
-    const data = await getHashTree(id).readFile(nhashDecode(nhash))
+    const data = await getHashTree(id).readFile(nhashDecode(nhash), { maxBytes })
     if (!data) throw new Error('File not found')
     if (activeAccount !== account) throw new Error('Account changed')
     return data
@@ -288,11 +316,12 @@ export async function downloadFile(nhash: string): Promise<Uint8Array> {
  * Get a blob URL for displaying media
  */
 export async function getMediaUrl(nhash: string, mimeType?: string): Promise<string> {
-  const data = await downloadFile(nhash)
+  const data = await downloadFile(nhash, MAX_MEDIA_BYTES)
   // Create a new ArrayBuffer to avoid SharedArrayBuffer issues
   const buffer = new ArrayBuffer(data.length)
   new Uint8Array(buffer).set(data)
-  const blob = new Blob([buffer], { type: mimeType || 'application/octet-stream' })
+  const safeType = mimeType && SAFE_MEDIA_MIME_TYPES.has(mimeType) ? mimeType : 'application/octet-stream'
+  const blob = new Blob([buffer], { type: safeType })
   return URL.createObjectURL(blob)
 }
 
@@ -312,7 +341,7 @@ export function parseFileLink(link: string): { nhash: string; filename: string }
   // Match nhash1.../filename pattern
   const match = cleaned.match(/^(nhash1[a-z0-9]+)\/(.+)$/i)
   if (match) {
-    return { nhash: match[1], filename: decodeURIComponent(match[2]) }
+    return { nhash: match[1], filename: safeDecodeFilename(match[2]) }
   }
 
   return null
@@ -326,11 +355,11 @@ export function parseFileLink(link: string): { nhash: string; filename: string }
 export const FILE_LINK_REGEX = /(?:htree:\/\/)?(nhash1[a-z0-9]+)\/([^\s]+)/gi
 
 /**
- * Check if a filename is an image
+ * Check if a filename is a safe raster image (excludes active SVG documents)
  */
 export function isImageFile(filename: string): boolean {
   const ext = filename.split('.').pop()?.toLowerCase()
-  return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext || '')
+  return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'].includes(ext || '')
 }
 
 /**

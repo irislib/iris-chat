@@ -172,9 +172,12 @@ export function clearChat(chatId: string): void {
 }
 
 // Account decisions must not grant access to chats in the next local profile.
-export function clearMessageRequestDecisions(): void {
+export function clearMessageRequestDecisions(owner?: string): void {
   activeOwner = null
   versions = {}
   messageRequests.set({ acceptedChats: {}, rejectedChats: {} })
-  try { localStorage.removeItem(STORAGE_KEY) } catch { /* Storage may be unavailable. */ }
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+    if (owner) localStorage.removeItem(stateKey(owner))
+  } catch { /* Storage may be unavailable. */ }
 }

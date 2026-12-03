@@ -13,6 +13,15 @@ const defaults: NotificationSettings = {
   declined: false,
 }
 
+export function normalizeNotificationServerUrl(raw: string): string {
+  const url = new URL(raw.trim())
+  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
+  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) || url.username || url.password || url.search || url.hash) {
+    throw new Error('Notification server URL must use https://')
+  }
+  return url.href.replace(/\/+$/, '')
+}
+
 const { store, update, reset } = createPersistedSettings(
   'iris-chat-notifications',
   defaults,
@@ -21,7 +30,7 @@ const { store, update, reset } = createPersistedSettings(
 export const notificationSettings = {
   subscribe: store.subscribe,
   setEnabled: (enabled: boolean) => update({ enabled }),
-  setServerUrl: (serverUrl: string) => update({ serverUrl }),
+  setServerUrl: (serverUrl: string) => update({ serverUrl: normalizeNotificationServerUrl(serverUrl) }),
   setDeclined: (declined: boolean) => update({ declined }),
   reset,
 }

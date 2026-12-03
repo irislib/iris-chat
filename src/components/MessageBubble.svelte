@@ -5,7 +5,7 @@
   import { messageMentions, displayMentions } from '../lib/mentions'
   import { mentionNames } from '../lib/mentionNames'
   import type { ChatMessage } from '../lib/chat'
-  import { FILE_LINK_REGEX } from '../lib/hashtree'
+  import { FILE_LINK_REGEX, safeDecodeFilename } from '../lib/hashtree'
   import { formatMessageTime } from '../lib/utils'
   import { openMediaModal } from '../lib/mediaModal'
   import FileAttachment from './FileAttachment.svelte'
@@ -154,8 +154,8 @@
     const regex = new RegExp(FILE_LINK_REGEX.source, 'gi')
     let match
     while ((match = regex.exec(displayContent)) !== null) {
-      // Decode URL-encoded filename
-      links.push({ nhash: match[1], filename: decodeURIComponent(match[2]) })
+      // Decode URL-encoded filename safely without crashing on malformed % sequences
+      links.push({ nhash: match[1], filename: safeDecodeFilename(match[2]) })
     }
     return links
   })

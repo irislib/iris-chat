@@ -9,12 +9,12 @@ const sources = new Map<string, ReturnType<typeof connectNostrSource>>()
 const signing = new Map<number, { resolve: (event: NostrEvent) => void; reject: (error: Error) => void }>()
 let nextSign = 0
 const createRuntime = (owner: string) => createNostrWorkerRuntime(owner,
-  (_relay, event) => new Promise((resolve, reject) => {
+  (relay, event) => new Promise((resolve, reject) => {
     const id = ++nextSign
     const timer = setTimeout(() => { signing.delete(id); reject(new Error('Signing timed out')) }, 30_000)
     signing.set(id, { resolve: event => { clearTimeout(timer); signing.delete(id); resolve(event) },
       reject: error => { clearTimeout(timer); signing.delete(id); reject(error) } })
-    self.postMessage({ type: 'sign', id, event })
+    self.postMessage({ type: 'sign', id, relay, event })
   }))
 let runtime: ReturnType<typeof createRuntime>
 self.onmessage = async ({ data }) => {

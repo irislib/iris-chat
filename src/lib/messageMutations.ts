@@ -8,6 +8,7 @@ import { messageDeletionSettings } from './messageDeletionSettings'
 
 export const MESSAGE_EDIT_KIND = 1009
 export const MESSAGE_DELETE_KIND = 5
+const MAX_MUTATIONS_PER_MESSAGE = 50
 const validMessageId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128
 export interface MessageRevision { id: string; content: string; timestamp: number }
 export function messageMutationFields(message: Pick<StoredMessage, 'originalContent' | 'editHistory' | 'editedAt' | 'deletedAt'>) {
@@ -22,7 +23,7 @@ export function mutationFromRumor(chatId: string, rumor: Rumor, author: string):
   if (rumor.kind !== MESSAGE_EDIT_KIND && rumor.kind !== MESSAGE_DELETE_KIND || !/^[a-f0-9]{64}$/.test(rumor.id) || getEventHash(rumor) !== rumor.id) return
   const targets = rumor.tags.filter(tag => tag[0] === 'e'), kinds = rumor.tags.filter(tag => tag[0] === 'k')
   if (targets.length !== 1 || !validMessageId(targets[0][1]) || targets[0][1] === rumor.id || kinds.length !== 1 || kinds[0][1] !== '14') return
-  if (rumor.kind === MESSAGE_EDIT_KIND ? !rumor.content.trim() || new TextEncoder().encode(rumor.content).length > 32768 : rumor.content !== '') return
+  if (rumor.kind === MESSAGE_EDIT_KIND ? !rumor.content.trim() || new TextEncoder().encode(rumor.content).length > 32768 || !editableMessage({ content: rumor.content }) : rumor.content !== '') return
   const msTags = rumor.tags.filter(tag => tag[0] === 'ms')
   if (msTags.length > 1 || msTags.length === 1 && !/^\d+$/.test(msTags[0][1] ?? '')) return
   const ms = msTags.length ? Number(msTags[0][1]) : undefined
@@ -128,6 +129,7 @@ export async function applyMessageMutation(owner: string, mutation: DeviceSyncMe
     if (await db.sessionManager.get(`history-deleted-message:${mutation.messageId}`) || await isHistoryChatDeleted(mutation.chatId, mutation.createdAt)) return false
     const indexKey = targetKey(owner, mutation.chatId, mutation.messageId)
     const ids = (await db.sessionManager.get(indexKey))?.value as string[] | undefined ?? []
+    if (mutation.operation === 'edit' && ids.length >= MAX_MUTATIONS_PER_MESSAGE) return false
     if (!authorized()) return false
     await db.sessionManager.put({ key: key(owner, mutation.chatId, mutation.id), value: mutation })
     await db.sessionManager.put({ key: indexKey, value: [...ids, mutation.id] })

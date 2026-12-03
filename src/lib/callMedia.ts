@@ -1,7 +1,7 @@
 import { callEncoding, callVideoFramerate, callVideoSize, type CallQualitySettings } from './callQuality'
 import { CallAdaptation } from './callAdaptation'
 import { callAudioWorklet } from './callAudioWorklet'
-import { CallOpus } from './callOpus'
+import { CallOpus, isDtxPacket } from './callOpus'
 import type { CallControl, MediaFrame } from './callProtocol'
 import { deviceOptions, type CallDeviceKind, type CallDevicePreferences, type CallDeviceState, type RoutedAudioContext } from './callDevices'
 
@@ -74,6 +74,7 @@ export class BrowserCallMedia {
   private audioStart = 0
   private lastAudioAt = 0
   private lastAudioSequence?: number
+  private audioConcealRun = 0
   private videoQueue: Array<{ frame: MediaFrame; arrived: number }> = []
   private playoutOffset?: number
   private renderTimers = new Map<ReturnType<typeof setTimeout>, VideoFrame>()
@@ -132,7 +133,12 @@ export class BrowserCallMedia {
         // AudioContext time pauses during interruptions. Map sample age onto the
         // same call clock as video instead of accumulating a permanent offset.
         const timestamp = Math.max(0, Math.round((performance.now() - this.epoch) * 1000 - captureAge * 1000000))
-        this.send({ kind: 1, seq: this.audioSeq++ >>> 0, timestamp, key: true, bytes: opus.encode(pcm) })
+        const seq = this.audioSeq++ >>> 0
+        const bytes = opus.encode(pcm)
+        // RFC 6716 / libopus DTX emits 1-2 byte silence stubs; suppress them on the wire
+        // while keeping sequence numbers monotonic so old/new receivers rebase cleanly.
+        if (isDtxPacket(bytes)) return
+        this.send({ kind: 1, seq, timestamp, key: true, bytes })
       }
       if (video) {
         this.openVideo(stream, token)
@@ -392,6 +398,12 @@ export class BrowserCallMedia {
     const now = performance.now()
     if (this.audioNext !== undefined && now >= this.audioStart && now - this.lastAudioAt < 200) {
       const frame = this.audioQueue.get(this.audioNext), next = this.audioQueue.get((this.audioNext + 1) >>> 0)
+      if (!frame && !next) {
+        if (this.audioConcealRun >= 5) return
+        this.audioConcealRun++
+      } else {
+        this.audioConcealRun = 0
+      }
       const pcm = this.opus?.decode(frame?.bytes ?? next?.bytes, !frame && !!next)
       this.audioQueue.delete(this.audioNext); this.audioNext = (this.audioNext + 1) >>> 0
       if (pcm) {

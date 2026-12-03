@@ -8,7 +8,7 @@ export function parseSerializedGroupRuntimeRumor(content: string): Rumor | null 
   try { value = JSON.parse(content) } catch { return null }
   if (!value || typeof value !== 'object' || typeof value.pubkey !== 'string' ||
     typeof value.kind !== 'number' || typeof value.content !== 'string' ||
-    typeof value.created_at !== 'number' || !Array.isArray(value.tags) ||
+    typeof value.created_at !== 'number' || !Number.isSafeInteger(value.created_at) || value.created_at < 0 || !Array.isArray(value.tags) ||
     !value.tags.every(tag => Array.isArray(tag) && tag.every(part => typeof part === 'string'))) return null
   const tags = value.tags as string[][]
   if (!tags.some(tag => tag[0] === 'l' && typeof tag[1] === 'string')) return null

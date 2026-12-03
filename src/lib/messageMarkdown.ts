@@ -5,6 +5,66 @@ import { messageMentions } from './mentions'
 const escape = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
+const PROFILE_HREF = /^#profile-[0-9a-f]{64}$/
+
+export const MARKDOWN_SANITIZE_CONFIG = {
+  ALLOWED_TAGS: [
+    'p', 'br', 'a', 'strong', 'b', 'em', 'i', 'del', 's',
+    'code', 'pre', 'blockquote', 'ul', 'ol', 'li',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+    'table', 'thead', 'tbody', 'tr', 'th', 'td',
+    'img', 'sup', 'sub',
+  ],
+  ALLOWED_ATTR: ['href', 'target', 'rel', 'src', 'alt', 'title', 'class', 'align'],
+  ALLOW_DATA_ATTR: false,
+}
+
+let hookInstalled = false
+function ensureSanitizeHook() {
+  if (hookInstalled || typeof DOMPurify.addHook !== 'function') return
+  hookInstalled = true
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A') {
+      const href = node.getAttribute('href')
+      if (href && PROFILE_HREF.test(href)) {
+        node.removeAttribute('target')
+        node.removeAttribute('rel')
+        if (node.getAttribute('class') !== 'message-mention') node.removeAttribute('class')
+      } else {
+        node.removeAttribute('class')
+        if (href) {
+          node.setAttribute('target', '_blank')
+          node.setAttribute('rel', 'noopener noreferrer')
+        } else {
+          node.removeAttribute('target')
+          node.removeAttribute('rel')
+        }
+      }
+      return
+    }
+    node.removeAttribute('class')
+    node.removeAttribute('target')
+    node.removeAttribute('rel')
+    if (node.tagName === 'IMG') {
+      const src = node.getAttribute('src')?.trim() ?? ''
+      if (src && !/^(?:https?:|\/)/i.test(src)) {
+        // Disallow active/local schemes (blob:, data:image/svg+xml, etc.) in markdown images
+        try {
+          const parsed = new URL(src, 'https://example.invalid')
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') node.removeAttribute('src')
+        } catch {
+          node.removeAttribute('src')
+        }
+      }
+    }
+  })
+}
+
+export function sanitizeMarkdownHtml(rawHtml: string): string {
+  ensureSanitizeHook()
+  return DOMPurify.sanitize(rawHtml, MARKDOWN_SANITIZE_CONFIG)
+}
+
 // Strings free of markdown, HTML, URL/email autolink, and mention triggers render identically to `<p>${text}</p>\n`.
 const PLAIN_TEXT_UNSAFE = /^\s|\s$|[\r\n\t<>&*_~`\[\]()\\=|:\/@]| {2,}|^[-+#]|^\d+\.|www\./i
 const MAX_CACHE_ENTRIES = 1000
@@ -44,7 +104,7 @@ export function messageMarkdown(text: string, names: Record<string, string> = {}
   activeNames = names
   let html: string
   try {
-    html = DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ADD_ATTR: ['target'] })
+    html = sanitizeMarkdownHtml(marked.parse(text, { async: false }) as string)
   } finally {
     activeNames = {}
   }

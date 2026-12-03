@@ -409,7 +409,7 @@ export async function downloadDirectFile(id: string, index: number): Promise<voi
   const blob = record.blobs?.[index] ?? (!record.isSender ? await runtime.storage.getFile(id, index) : undefined)
   if (active !== runtime || records.get(id) !== record) throw new Error('This file is no longer available.')
   if (!blob || blob.size !== file.size_bytes) throw new Error('This file is no longer on this device.')
-  const url = URL.createObjectURL(blob)
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }))
   objectUrls.add(url)
   const link = document.createElement('a')
   link.href = url; link.download = file.filename; link.click()

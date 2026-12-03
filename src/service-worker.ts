@@ -288,7 +288,7 @@ async function getSenderInfo(pubkey: string): Promise<{ name: string; icon: stri
       const name = acceptedName || profile.display_name || profile.name || getAnimalName(pubkey)
       // htree:// pictures require hashtree decryption which isn't wired into the SW; fall back to the app icon.
       const icon = profile.picture && !isHashtreePicture(profile.picture)
-        ? await generateProxyUrl(profile.picture, { width: 96, height: 96, square: true })
+        ? (await generateProxyUrl(profile.picture, { width: 96, height: 96, square: true })) || fallbackIcon
         : fallbackIcon
       return { name, icon }
     }
@@ -399,7 +399,8 @@ async function decryptPushMessage(eventData: { id?: string; pubkey: string; tags
         }
         const innerId = innerEvent.id
         const ownSession = !!ownerPubkey && entry.chatId === ownerPubkey
-        const isSelfMessage = ownSession || ownerPubkey != null && innerEvent.pubkey === ownerPubkey
+        // Trust session ownership rather than an untrusted peer rumor's claimed pubkey.
+        const isSelfMessage = ownSession || (!entry.chatId && ownerPubkey != null && innerEvent.pubkey === ownerPubkey)
         if (ownSession && innerEvent.kind === 15) {
           const record = (await db.sessionManager.get(`v1/user/${ownerPubkey}`))?.value as StoredUserRecord | undefined
           const roster = record?.appKeys ? AppKeys.deserialize(record.appKeys) : undefined
@@ -519,6 +520,9 @@ self.addEventListener('push', (event) => {
 
       // Handle invite response notifications
       if (eventKind === INVITE_RESPONSE_KIND) {
+        if (!capturedEvent) return
+        const owner = await getOwnerPubkeyFromSessionManager()
+        if (!owner) return
         const engagement = await getEngagementState()
         if (engagement.focused) {
           // User is actively in iris-chat — UA considers them engaged, the
@@ -526,20 +530,27 @@ self.addEventListener('push', (event) => {
           return
         }
 
-        // Try to find the invite label from the p-tag (recipient pubkey)
+        // Match verified p-tags strictly against stored invite ephemeral pubkeys
         let inviteLabel: string | undefined
-        const pTag = payload.event.tags?.find((t: string[]) => t[0] === 'p')
-        if (pTag && pTag[1]) {
-          const recipientPubkey = pTag[1]
-          // Search invites for matching ephemeral pubkey
+        const recipientPubkeys = new Set(
+          (capturedEvent.tags || [])
+            .filter((t: string[]) => t[0] === 'p' && typeof t[1] === 'string' && /^[0-9a-f]{64}$/i.test(t[1]))
+            .map((t: string[]) => t[1].toLowerCase())
+        )
+        if (recipientPubkeys.size > 0) {
           try {
             const invites = await db.invites.toArray()
             for (const invite of invites) {
-              // The invite data contains the ephemeral pubkey
-              if (invite.inviteData.includes(recipientPubkey) && invite.label) {
-                inviteLabel = invite.label
-                break
-              }
+              if (!invite.label) continue
+              try {
+                const parsed = JSON.parse(invite.inviteData) as { inviterEphemeralPublicKey?: string; ephemeralKey?: string; data?: string }
+                const inner = typeof parsed.data === 'string' ? JSON.parse(parsed.data) as { inviterEphemeralPublicKey?: string; ephemeralKey?: string } : parsed
+                const eph = (inner.inviterEphemeralPublicKey || inner.ephemeralKey || '').toLowerCase()
+                if (eph && recipientPubkeys.has(eph)) {
+                  inviteLabel = invite.label
+                  break
+                }
+              } catch { /* Ignore unparseable legacy invite entries */ }
             }
           } catch (err) {
             console.error('[sw] error fetching invites:', err)
@@ -677,12 +688,14 @@ self.addEventListener('notificationclick', event => {
 
 // Listen for messages from client
 self.addEventListener('message', (event) => {
+  if (event.origin && event.origin !== self.location.origin) return
   if (event.data?.type === 'CHAT_OPENED') {
-    console.log('[sw] CHAT_OPENED received:', event.data.chatId)
-    currentOpenChatId = event.data.chatId || null
+    const chatId = typeof event.data.chatId === 'string' ? event.data.chatId : null
+    console.log('[sw] CHAT_OPENED received:', chatId)
+    currentOpenChatId = chatId
   }
 
-  if (event.data?.type === 'CLEAR_NOTIFICATION' && event.data?.chatId) {
+  if (event.data?.type === 'CLEAR_NOTIFICATION' && typeof event.data?.chatId === 'string' && event.data.chatId) {
     const tag = `dm-${event.data.chatId}`
     // Clear notifications for this chat
     self.registration.getNotifications({ tag })

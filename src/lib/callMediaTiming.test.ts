@@ -3,11 +3,14 @@ import { BrowserCallMedia, type CallMediaCallbacks } from './callMedia'
 import type { MediaFrame } from './callProtocol'
 
 const codec = vi.hoisted(() => ({
-  encode: vi.fn(() => new Uint8Array([7])),
+  encode: vi.fn(() => new Uint8Array([0xf8, 0x01, 0x02, 0x03])),
   decode: vi.fn(() => new Float32Array(960)),
   close: vi.fn(),
 }))
-vi.mock('./callOpus', () => ({ CallOpus: { open: async () => codec } }))
+vi.mock('./callOpus', () => ({
+  CallOpus: { open: async () => codec },
+  isDtxPacket: (packet: Uint8Array) => packet.length <= 2,
+}))
 
 let node: { port: { onmessage?: (event: { data: object }) => void; postMessage: ReturnType<typeof vi.fn> } }
 let media: BrowserCallMedia
@@ -121,5 +124,20 @@ describe('device-paced browser call media', () => {
     event({ pcm: new Float32Array(960), capturedAt: 0 })
     expect(send).toHaveBeenCalledOnce()
     expect(send.mock.calls[0][0].timestamp).toBe(1000000)
+  })
+
+  it('suppresses Opus DTX silence stubs on the wire while advancing sequence numbers', () => {
+    codec.encode
+      .mockReturnValueOnce(new Uint8Array([0xf8, 1, 2, 3]))
+      .mockReturnValueOnce(new Uint8Array([0xf8]))
+      .mockReturnValueOnce(new Uint8Array([0xf8, 0]))
+      .mockReturnValueOnce(new Uint8Array([0xf8, 4, 5, 6]))
+    event({ pcm: new Float32Array(960), capturedAt: 0 })
+    event({ pcm: new Float32Array(960), capturedAt: 0 })
+    event({ pcm: new Float32Array(960), capturedAt: 0 })
+    event({ pcm: new Float32Array(960), capturedAt: 0 })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[0][0].seq).toBe(0)
+    expect(send.mock.calls[1][0].seq).toBe(3)
   })
 })

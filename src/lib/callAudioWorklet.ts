@@ -12,7 +12,7 @@ class CallAudio extends AudioWorkletProcessor {
       }
       if (event.data.captured) { this.capturePending = false; this.sendCapture(); }
       if (event.data.played) { this.playoutPending = false; this.requestPlayout(); }
-      if (event.data.pcm) {
+      if (event.data.pcm && event.data.pcm.length > 0) {
         const pcm = event.data.pcm; this.queue.push(pcm); this.queued += pcm.length;
         while (this.queued > 9600 && this.queue.length > 1) { this.queued -= this.queue.shift().length - this.offset; this.offset = 0; }
       }

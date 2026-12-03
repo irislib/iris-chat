@@ -40,6 +40,11 @@ export interface DeviceSyncTcpOptions {
   tcpConfig?: Partial<Config>
 }
 
+function randomIsnSeed(): bigint {
+  const bytes = crypto.getRandomValues(new Uint8Array(8))
+  return new DataView(bytes.buffer).getBigUint64(0)
+}
+
 /** Reliable, framed linked-device records over one TCP/FIPS stream per peer. */
 export class DeviceSyncTcp {
   private readonly tcp: FipsTcpEndpoint
@@ -59,8 +64,11 @@ export class DeviceSyncTcp {
 
   constructor(private readonly options: DeviceSyncTcpOptions) {
     const endpoint: FipsDatagramEndpoint = {
-      registerService: (port, handler) => options.endpoint.registerService(port, context =>
-        handler({ ...context, src: servicePeer(context) })),
+      registerService: (port, handler) => options.endpoint.registerService(port, context => {
+        const src = servicePeer(context)
+        if (!this.peers.has(src)) return
+        return handler({ ...context, src })
+      }),
       sendDatagram: args => options.endpoint.sendDatagram({ ...args, dst: normalizeDeviceSyncPeer(args.dst) }),
     }
     this.tcp = new FipsTcpEndpoint(endpoint, options.port, {
@@ -68,9 +76,10 @@ export class DeviceSyncTcp {
       receiveBuffer: 0xffff,
       sendBuffer: 1024 * 1024,
       maxConnections: 64,
+      maxConnectionsPerPeer: 4,
       maxReassemblySegments: 128,
       ...options.tcpConfig,
-    }, options.isnSeed ?? 1n)
+    }, options.isnSeed ?? randomIsnSeed())
     this.timer = setInterval(() => {
       void this.enqueue(() => this.tick()).catch((error) => this.report(error))
     }, POLL_MS)
@@ -220,7 +229,7 @@ export class DeviceSyncTcp {
       if (id === undefined) return
       const peer = await this.tcp.peer(id)
       if (peer === undefined || !this.peers.has(peer)) {
-        await this.tcp.close(id)
+        await this.tcp.abort(id)
         continue
       }
       const previous = this.connections.get(peer)

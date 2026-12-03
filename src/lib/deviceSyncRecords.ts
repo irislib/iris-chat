@@ -148,7 +148,7 @@ export function parseDeviceSyncRecord(value: unknown, parsers: {
 /** Kind 7 is plain emoji; accept the former web group JSON wrapper on ingress. */
 export function reactionControl(rumor: { content: string; tags: string[][] }): { messageId: string; emoji: string } | undefined {
   const messageId = rumor.tags.find(tag => tag[0] === 'e')?.[1]
-  if (!messageId) return
+  if (!messageId || messageId.length > 128) return
   let emoji = rumor.content
   if (emoji.startsWith('{')) {
     try {
@@ -159,5 +159,6 @@ export function reactionControl(rumor: { content: string; tags: string[][] }): {
       }
     } catch { /* Plain reaction text can begin with a brace. */ }
   }
+  if (emoji === '__proto__' || emoji === 'constructor' || emoji === 'prototype') return
   return new TextEncoder().encode(emoji).length <= 256 ? { messageId, emoji } : undefined
 }

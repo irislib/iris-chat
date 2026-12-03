@@ -3,7 +3,7 @@ import { subscriptionMutes } from './mentionNotificationPolicy'
 // Notification utilities for iris-chat
 import { get } from 'svelte/store'
 import { identity, nostrClient } from './identity'
-import { notificationSettings } from './notificationStore'
+import { notificationSettings, normalizeNotificationServerUrl } from './notificationStore'
 import { chatMutes, loadChatMutes } from './chatMuteStore'
 import { mutedMessageFilters } from './chatMutePolicy'
 import { getNotificationSupportError, requestNotificationPermission } from './notificationPermission'
@@ -11,6 +11,8 @@ import { getInviteEphemeralPubkeys } from './chat'
 import { AppEvent } from './nostrClient'
 import { getNdrRuntime } from './privateChats'
 import { db } from './storage'
+import { blockedContacts } from './privateBlockProjection'
+import { messageRequests } from './messageRequests'
 
 // NIP-98 HTTP Authentication event (KIND 27235)
 const KIND_HTTP_AUTH = 27235
@@ -45,18 +47,21 @@ export interface NotificationSubscriptionResponse {
   [key: string]: NotificationSubscription
 }
 
+function encodeSubscriptionId(id: string): string {
+  if (!id || id.length > 256 || id === '.' || id === '..' || /[/\\?#\s\x00-\x1f]/.test(id)) {
+    throw new Error('Invalid notification subscription ID')
+  }
+  return encodeURIComponent(id)
+}
+
 export class NotificationService {
   private baseUrl: string
   private readonly owner = get(identity)?.pubkey
 
   constructor(baseUrl?: string) {
     const settings = get(notificationSettings)
-    // Ensure URL ends with /
-    let url = baseUrl || settings.serverUrl
-    if (!url.endsWith('/')) {
-      url += '/'
-    }
-    this.baseUrl = url
+    const normalized = normalizeNotificationServerUrl(baseUrl || settings.serverUrl)
+    this.baseUrl = `${normalized}/`
   }
 
   async getInfo(): Promise<{ vapid_public_key: string; supports_timed_filters?: boolean }> {
@@ -83,11 +88,11 @@ export class NotificationService {
     id: string,
     subscription: Omit<NotificationSubscription, 'id' | 'subscriber'>
   ): Promise<{ status: string }> {
-    return this.getJsonAuthd(`subscriptions/${id}`, 'POST', subscription)
+    return this.getJsonAuthd(`subscriptions/${encodeSubscriptionId(id)}`, 'POST', subscription)
   }
 
   async deleteNotificationSubscription(id: string): Promise<void> {
-    return this.getJsonAuthd(`subscriptions/${id}`, 'DELETE')
+    return this.getJsonAuthd(`subscriptions/${encodeSubscriptionId(id)}`, 'DELETE')
   }
 
   private async getJsonAuthd<T>(
@@ -234,11 +239,14 @@ async function getSessionAuthorsByChat(supportsSilentPush = false): Promise<Map<
   if (!currentIdentity) return new Map()
 
   const byChat = new Map<string, string[]>()
+  const blocked = blockedContacts(currentIdentity.pubkey)
+  const rejected = get(messageRequests).rejectedChats ?? {}
 
   const runtime = getNdrRuntime()
   for (const userPubkey of runtime.getSessionUserRecords().keys()) {
     // A standard userVisibleOnly subscription cannot safely wake for read controls.
     if (userPubkey === currentIdentity.pubkey && !supportsSilentPush) continue
+    if (blocked.has(userPubkey) || rejected[userPubkey]) continue
     // The ratchet library owns this projection, including privacy-version checks
     // for restored sessions. Raw current/next/skipped keys are not a safe API.
     byChat.set(userPubkey, runtime.getSessionMessagePushAuthorPubkeys(userPubkey))
@@ -252,7 +260,7 @@ async function getSessionAuthorsByChat(supportsSilentPush = false): Promise<Map<
   for (const group of await db.groups.toArray()) {
     if (group.accepted === false || !group.members.includes(currentIdentity.pubkey)) continue
     const authors = group.members
-      .filter(member => member !== currentIdentity.pubkey)
+      .filter(member => member !== currentIdentity.pubkey && !blocked.has(member))
       .flatMap(member => runtime.getSessionMessagePushAuthorPubkeys(member))
     if (authors.length) byChat.set(`group:${group.id}`, [...new Set(authors)])
   }
@@ -399,6 +407,13 @@ async function syncDMNotifications(): Promise<SubscriptionResult> {
     console.error('Failed to subscribe to DM notifications:', error)
     return { success: false, error: String(error) }
   }
+}
+
+export function resetNotificationRuntimeState(): void {
+  subscriptionPromise = null
+  lastSyncedMessageInput = ''
+  lastSyncedInviteRecipients = []
+  notificationSettings.reset()
 }
 
 // Unsubscribe from DM notifications

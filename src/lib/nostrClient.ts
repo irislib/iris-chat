@@ -41,7 +41,11 @@ export class ExtensionSigner implements Signer {
     this.pubkey = await this.extension().getPublicKey()
     return { pubkey: this.pubkey }
   }
-  async signEvent(event: EventTemplate) { return this.extension().signEvent(event) }
+  async signEvent(event: EventTemplate) {
+    const signed = await this.extension().signEvent(event)
+    if (this.pubkey && signed.pubkey !== this.pubkey) throw new Error('Account changed')
+    return signed
+  }
   async nip44Encrypt(recipient: string, plaintext: string) {
     const signer = this.extension()
     if (!signer.nip44Encrypt) throw new Error('Private sync needs an updated signer')

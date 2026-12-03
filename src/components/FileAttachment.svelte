@@ -71,7 +71,7 @@
       // Create a new ArrayBuffer to avoid SharedArrayBuffer issues
       const buffer = new ArrayBuffer(data.length)
       new Uint8Array(buffer).set(data)
-      const blob = new Blob([buffer], { type: mimeType })
+      const blob = new Blob([buffer], { type: 'application/octet-stream' })
       const url = URL.createObjectURL(blob)
 
       const a = document.createElement('a')

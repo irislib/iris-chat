@@ -75,7 +75,7 @@ describe('parseLinkInviteInput', () => {
     expect(invite?.inviterEphemeralPublicKey).toBe(EPHEMERAL)
   })
 
-  it('parses link URL without purpose field', () => {
+  it('rejects link URL without explicit link purpose field', () => {
     const payload = {
       version: 2,
       inviter: INVITER,
@@ -85,8 +85,7 @@ describe('parseLinkInviteInput', () => {
     const url = `https://iris.to/#${encodeURIComponent(JSON.stringify(payload))}`
     const invite = parseLinkInviteInput(url, OWNER)
 
-    expect(invite).toBeTruthy()
-    expect(invite?.inviterEphemeralPublicKey).toBe(EPHEMERAL)
+    expect(invite).toBeNull()
   })
 
   it('rejects non-link invites', () => {

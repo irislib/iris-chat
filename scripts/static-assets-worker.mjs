@@ -24,11 +24,11 @@ function forwardedScheme(request) {
  * @returns {boolean}
  */
 function shouldRedirectToHttps(request, url) {
-  const scheme = forwardedScheme(request)
   const cf = /** @type {{ cf?: { tlsVersion?: string } }} */ (
     /** @type {unknown} */ (request)
   ).cf
-  if (cf && !cf.tlsVersion) return true
+  if (cf) return !cf.tlsVersion
+  const scheme = forwardedScheme(request)
   return scheme === 'http' || (!scheme && url.protocol === 'http:')
 }
 
@@ -161,6 +161,28 @@ const policyBodies = {
   <p>Child safety concerns: <a href="mailto:irismessenger@pm.me">irismessenger@pm.me</a></p>`,
 }
 
+const POLICY_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+/**
+ * @param {Response} response
+ * @param {{ csp?: string }} [options]
+ * @returns {Response}
+ */
+function withSecurityHeaders(response, options = {}) {
+  const headers = new Headers(response.headers)
+  headers.set('x-content-type-options', 'nosniff')
+  headers.set('x-frame-options', 'DENY')
+  headers.set('referrer-policy', 'no-referrer')
+  headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains')
+  if (options.csp) headers.set('content-security-policy', options.csp)
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 /**
  * @param {'privacy' | 'terms' | 'csae'} slug
  * @returns {Response}
@@ -177,12 +199,12 @@ function policyDocumentResponse(slug) {
 <body>${policyBodies[slug]}
 </body>
 </html>`
-  return new Response(body, {
+  return withSecurityHeaders(new Response(body, {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'public, max-age=0, must-revalidate',
     },
-  })
+  }), { csp: POLICY_CSP })
 }
 
 /**
@@ -233,7 +255,7 @@ export default {
 
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const indexResponse = await env.ASSETS.fetch(buildSpaDocumentRequest(request, url))
-      return injectBaseTag(indexResponse)
+      return withSecurityHeaders(injectBaseTag(indexResponse), { csp: APP_CSP })
     }
 
     if (isPolicyDocumentPath(url.pathname)) {
@@ -245,13 +267,13 @@ export default {
 
     const assetResponse = await env.ASSETS.fetch(request)
     if (assetResponse.status !== 404 && isAssociationFile(url.pathname)) {
-      return withJsonContentType(assetResponse)
+      return withSecurityHeaders(withJsonContentType(assetResponse))
     }
     if (assetResponse.status !== 404 || !navigationRequest) {
-      return assetResponse
+      return withSecurityHeaders(assetResponse)
     }
 
     const indexResponse = await env.ASSETS.fetch(buildSpaDocumentRequest(request, url))
-    return injectBaseTag(indexResponse)
+    return withSecurityHeaders(injectBaseTag(indexResponse), { csp: APP_CSP })
   },
 }

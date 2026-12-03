@@ -62,18 +62,22 @@ export async function generateProxyUrl(
   config: ImgProxyConfig = DEFAULT_IMGPROXY_CONFIG
 ): Promise<string> {
   try {
+    const parsed = new URL(originalSrc)
     if (
-      originalSrc.startsWith(config.url) ||
-      originalSrc.startsWith('data:') ||
-      originalSrc.startsWith('blob:')
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      parsed.username ||
+      parsed.password
     ) {
-      return originalSrc
+      return ''
     }
 
-    try { new URL(originalSrc) } catch { return originalSrc }
+    const proxyOrigin = new URL(config.url).origin
+    if (parsed.origin === proxyOrigin) {
+      return parsed.href
+    }
 
     const te = new TextEncoder()
-    const encodedUrl = urlSafeBase64(te.encode(originalSrc))
+    const encodedUrl = urlSafeBase64(te.encode(parsed.href))
 
     const opts: string[] = []
     if (options.width || options.height) {
@@ -86,8 +90,8 @@ export async function generateProxyUrl(
 
     const path = `/${opts.join('/')}/${encodedUrl}`
     const signature = await signUrl(path, config.key, config.salt)
-    return `${config.url}/${signature}${path}`
+    return `${config.url.replace(/\/+$/, '')}/${signature}${path}`
   } catch {
-    return originalSrc
+    return ''
   }
 }

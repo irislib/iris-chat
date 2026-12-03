@@ -64,7 +64,10 @@ export async function requestGroupJoin(record: InviteRecord): Promise<string> {
   if (record.type !== 'group' || !record.groupId || !record.token) throw new Error('Invalid group invite')
   const owner = getPubkey(); if (!owner) throw new Error('Not logged in')
   const runtime = await waitForSendReadyRuntime()
-  await runtime.acceptInvite(inviteFromRecord(record), { ownerPublicKey: record.invite.owner })
+  const accepted = await runtime.acceptInvite(inviteFromRecord(record))
+  if (accepted?.ownerPublicKey && accepted.ownerPublicKey !== record.invite.owner) {
+    throw new Error('Could not verify group invite issuer.')
+  }
   if (getPubkey() !== owner) throw new Error('Account changed')
   await db.sessionManager.put({ key: pendingKey(owner, record.groupId), value: record })
   await sendJoinRequest(record)
@@ -133,7 +136,7 @@ export async function receiveGroupInviteControl(rumor: Rumor, meta?: OnEventMeta
     if (nextGroup) await publishAdmittedGroup(nextGroup)
     if (getPubkey() !== owner) return
     await getNdrRuntime().sendEvent(peer, { kind: GROUP_JOIN_RESULT_KIND,
-      content: JSON.stringify({ ...payload, status }), ...buildManagerRumorOptions(peer) }, owner, { includeLocalSiblings: false })
+      content: JSON.stringify({ v: 1, groupId: payload.groupId, token: payload.token, status }), ...buildManagerRumorOptions(peer) }, owner, { includeLocalSiblings: false })
   })
   admissionQueues.set(queueKey, pending)
   try { await pending }

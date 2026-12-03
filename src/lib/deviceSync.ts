@@ -520,7 +520,11 @@ export async function applyDeviceSyncSnapshot(
   if (!hasSnapshotData({ ...packet, ...additions })) return imported
 
   const runtime = getNdrRuntime()
+  const maxSnapshotTime = Math.floor(Date.now() / 1000) + 300
   for (const snapshot of additions.appKeys) {
+    // Never accept unsigned wire snapshots for our own account roster or future-dated timestamps;
+    // own device authorization must come exclusively from owner-signed kind-37368 events.
+    if (snapshot.ownerPubkey === ownerPubkey || snapshot.createdAt > maxSnapshotTime) continue
     await runtime.applyTrustedAppKeysSnapshot({
       ownerPubkey: snapshot.ownerPubkey,
       ...mergeDeviceDescriptions(snapshot, runtime.getKnownAppKeysSnapshots().find(known => known.ownerPubkey === snapshot.ownerPubkey)),
@@ -1186,6 +1190,7 @@ export function startDeviceSync(ownerPubkey: string, secretKey: Uint8Array): voi
     }).catch(error => console.warn('Could not refresh private settings', error))
   }))
   const key = new Uint8Array(secretKey)
+  storeUnsubscribers.push(() => key.fill(0))
   storeUnsubscribers.push(callConnectionSettings.subscribe(() => {
     void reconcileRuntime(ownerPubkey, key, get(devices)).catch(error => console.warn('[calls] Connection failed:', error))
   }))

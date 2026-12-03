@@ -33,6 +33,8 @@ export function resolveNotificationTarget(
   chatIds: ReadonlySet<string>, groupIds: ReadonlySet<string>,
 ): 'chat' | 'group' | 'discard' | 'pending' {
   if (target.ownerPubkey && target.ownerPubkey !== ownerPubkey) return 'discard'
+  // Prevent a group whose ID collides with a 64-hex peer pubkey from hijacking DM notifications.
+  if (/^[0-9a-f]{64}$/i.test(target.chatId) && chatIds.has(target.chatId)) return 'chat'
   if (groupIds.has(target.chatId)) return 'group'
   if (chatIds.has(target.chatId)) return 'chat'
   return 'pending'

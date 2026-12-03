@@ -19,7 +19,17 @@ export function isHashtreePicture(picture: string | undefined | null): boolean {
 // Cache resolved URLs by source so repeated Avatar mounts (e.g. navigating back to
 // the chat list) reuse the same blob/imgproxy URL and don't re-decode the image.
 // Keyed by source URI + size variant since imgproxy URLs depend on dimensions.
+const MAX_CACHE_ENTRIES = 512
 const resolveCache = new Map<string, Promise<string | null>>()
+
+export function clearPictureCache(): void {
+  for (const entry of resolveCache.values()) {
+    void entry.then(url => {
+      if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+    }).catch(() => {})
+  }
+  resolveCache.clear()
+}
 
 function cacheKey(picture: string, options: ImgProxyOptions): string {
   if (isHashtreePicture(picture)) return picture
@@ -42,9 +52,14 @@ export function resolvePictureUrl(
       if (!parsed || !isImageFile(parsed.filename)) return null
       return getMediaUrl(parsed.nhash, getMimeType(parsed.filename))
     }
-    return generateProxyUrl(picture, options)
+    const url = await generateProxyUrl(picture, options)
+    return url || null
   })()
 
+  if (resolveCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = resolveCache.keys().next().value
+    if (oldest !== undefined) resolveCache.delete(oldest)
+  }
   resolveCache.set(key, promise)
   promise.catch(() => resolveCache.delete(key))
   return promise

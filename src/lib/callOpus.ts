@@ -1,6 +1,10 @@
 import createOpus, { type OpusModule } from './opus/opus.js'
 import wasmData from './opus/opus.wasm?url&inline'
 let binary: ArrayBuffer | undefined
+/** RFC 6716 / libopus DTX emits a 1-byte TOC (or <=2B comfort-noise stub) on suppressed silence frames. */
+export function isDtxPacket(packet: Uint8Array): boolean {
+  return packet.length <= 2
+}
 /** One pinned libopus path preserves 20 ms capture timing and supplies PLC/in-band FEC. */
 export class CallOpus {
   private closed = false
@@ -16,7 +20,7 @@ export class CallOpus {
     if (this.closed || pcm.length !== 960) throw new Error('Invalid audio frame')
     this.module.HEAPF32.set(pcm, this.module._call_pcm() / 4)
     const count = this.module._call_encode()
-    if (count < 1) throw new Error('Audio encoding failed')
+    if (count < 1 || count > 1275) throw new Error('Audio encoding failed')
     const offset = this.module._call_packet()
     return this.module.HEAPU8.slice(offset, offset + count)
   }
@@ -24,7 +28,7 @@ export class CallOpus {
     if (this.closed || (packet && (packet.length > 1275 || !packet.length))) return
     if (packet) this.module.HEAPU8.set(packet, this.module._call_packet())
     const count = this.module._call_decode(packet?.length ?? 0, fec ? 1 : 0)
-    if (count < 0) return
+    if (count <= 0 || count > 960) return
     const offset = this.module._call_pcm() / 4
     return this.module.HEAPF32.slice(offset, offset + count)
   }

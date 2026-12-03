@@ -2,12 +2,11 @@ import 'fake-indexeddb/auto'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { get } from 'svelte/store'
 import { Marked, Renderer } from 'marked'
-import DOMPurify from 'dompurify'
 import { finalizeEvent, getPublicKey } from 'nostr-tools'
 import { db, saveSession, saveGroup, deleteMessage, purgeExpiredMessageMutations, type StoredMessage } from './storage'
 import { savePrivateStateEvent, applyMessageRead, privateStateVersion } from './privateStateStore'
 import { refreshPrivateStateView } from './privateStateView'
-import { messageMarkdown } from './messageMarkdown'
+import { messageMarkdown, sanitizeMarkdownHtml } from './messageMarkdown'
 import { mentionNames } from './mentionNames'
 import { formatMention, messageMentions } from './mentions'
 import { contactMemory, rememberContact } from './contactMemory'
@@ -73,7 +72,7 @@ function referenceMarkdown(text: string, names: Record<string, string> = {}): st
     }
     return `<a href="${escape(token.href)}" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(token.tokens)}</a>`
   }
-  return DOMPurify.sanitize(new Marked({ gfm: true, breaks: true, renderer }).parse(text, { async: false }) as string, { ADD_ATTR: ['target'] })
+  return sanitizeMarkdownHtml(new Marked({ gfm: true, breaks: true, renderer }).parse(text, { async: false }) as string)
 }
 
 describe('performance regressions', () => {

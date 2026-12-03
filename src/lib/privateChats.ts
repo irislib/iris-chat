@@ -885,16 +885,12 @@ export const revokeDevices = async (identityPubkeys: string[]): Promise<void> =>
   )
   if (revocablePubkeys.length === 0) return
 
-  const relayAppKeys = await currentRuntime.resolveBaseAppKeys(
+  // Always trust timestamp-merged authoritative relay AppKeys; never fall back to a
+  // stale local roster just because it has more devices (which would resurrect revoked devices).
+  const baseAppKeys = await currentRuntime.resolveBaseAppKeys(
     ownerPubkey,
     APP_KEYS_FAST_TIMEOUT_MS
   )
-  const localAppKeys = currentRuntime.getAppKeysManager()?.getAppKeys()
-  const baseAppKeys =
-    localAppKeys &&
-    localAppKeys.getAllDevices().length > relayAppKeys.getAllDevices().length
-      ? localAppKeys
-      : relayAppKeys
   const nextAppKeys = new AppKeys(
     baseAppKeys.getAllDevices(),
     baseAppKeys.getAllDeviceLabels()
@@ -988,6 +984,7 @@ export const acceptDeviceLink = async (input: string, historyChoice: import('./d
   const ndrInvite = parsed ? deterministicLinkInviteForDeviceLinkRequest(parsed) : parseLinkInviteInput(input, currentIdentity.pubkey)
   if (!ndrInvite) throw new Error('Invalid device link. Copy a new link from your other device.')
   const target = parsed?.deviceAppKeyPubkey ?? ndrInvite.inviter
+  if (!/^[0-9a-f]{64}$/i.test(target)) throw new Error('Invalid device link. Copy a new link from your other device.')
   const linkId = parsed?.requestPubkey ?? ndrInvite.inviterEphemeralPublicKey
 
   const currentRuntime = getRuntime()

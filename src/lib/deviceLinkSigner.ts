@@ -33,6 +33,35 @@ export function validateDeviceAddition(draft: UnsignedEvent, owner: string, prev
   return { expected, device, linkAt }
 }
 
+const SAFE_OUTBOUND_ERRORS = new Set([
+  'Device approval expired. Try again.',
+  'Device approval cancelled.',
+  'Use your primary device to approve this link.',
+  'Your device list changed. Create a new link.',
+  'Device list changed. Try again.',
+  'Conflicting device lists. Try again later.',
+  'Could not check message servers. Try again.',
+  'Too many linked devices.',
+  'Device list is too large.',
+  'Device list does not match. Try again.',
+  'Invalid device link. Try again.',
+  'This link already approved a device.',
+  'Could not save device link. Try again.',
+  'Could not approve this link. Try again.',
+  'This device is no longer authorized to link devices.',
+  'This device link has expired. Create a new one.',
+  'Invalid device authorization.',
+  'Only one new device can be linked.',
+  'Invalid new device.',
+  'The request changed existing devices.',
+  'Unsupported method',
+])
+
+function safeOutboundError(error: unknown): string {
+  const message = error instanceof Error ? error.message : ''
+  return SAFE_OUTBOUND_ERRORS.has(message) ? message : 'Could not approve this link. Try again.'
+}
+
 interface DeviceLinkOptions {
   link: string
   owner: string
@@ -42,6 +71,8 @@ interface DeviceLinkOptions {
   sign(event: EventTemplate): Promise<Event>
   savePair(device: string, linkAt: number, linkId: string): Promise<void>
   getKnownRoster?(): { devices: DeviceEntry[]; createdAt: number }
+  /** Approver's own configured relays for authoritative roster queries/repairs. */
+  rosterRelays?: string[]
   timeoutMs?: number
 }
 
@@ -88,6 +119,7 @@ export async function prepareDeviceLinkRoster(options: Pick<DeviceLinkOptions, '
 /** A two-minute, single-device NIP-46 approval using the existing message worker. */
 export async function serveDeviceLink(options: DeviceLinkOptions): Promise<void> {
   const link = parseDeviceConnectLink(options.link)
+  const authoritativeRelays = options.rosterRelays?.length ? signerRelayUrls(options.rosterRelays) : link.relays
   const stopped = new AbortController()
   const signal = AbortSignal.any([options.signal, stopped.signal])
   const secret = generateSecretKey(), local = getPublicKey(secret)
@@ -123,7 +155,7 @@ export async function serveDeviceLink(options: DeviceLinkOptions): Promise<void>
       queued = queued.then(async () => {
         if (done) return
         try {
-          if (request.method === 'switch_relays') await send(request.id, JSON.stringify(link.relays))
+          if (request.method === 'switch_relays') await send(request.id, JSON.stringify(authoritativeRelays))
           else if (request.method === 'get_public_key') await send(request.id, options.owner)
           else if (request.method === 'sign_event' && request.params.length === 1) {
             const requested = JSON.parse(request.params[0]) as UnsignedEvent
@@ -131,7 +163,7 @@ export async function serveDeviceLink(options: DeviceLinkOptions): Promise<void>
             if (signed) {
               validateSignerAuthorization(draft, signed)
             } else {
-              const previous = await fetchSignerRoster(options.owner, link.relays, signal, options.runtime)
+              const previous = await fetchSignerRoster(options.owner, authoritativeRelays, signal, options.runtime)
               active()
               const addition = validateDeviceAddition(draft, options.owner, previous)
               if (!previous || !AppKeys.fromEvent(previous).getAllDevices().some(device => device.identityPubkey === options.approver)) throw new Error('This device is no longer authorized to link devices.')
@@ -146,7 +178,7 @@ export async function serveDeviceLink(options: DeviceLinkOptions): Promise<void>
               checkKnown()
               const candidate = validateSignerAuthorization(addition.expected, await options.sign(addition.expected))
               checkKnown()
-              const latest = await fetchSignerRoster(options.owner, link.relays, signal, options.runtime)
+              const latest = await fetchSignerRoster(options.owner, authoritativeRelays, signal, options.runtime)
               active()
               if (latest?.id !== previous.id) throw new Error('Your device list changed. Create a new link.')
               checkKnown()
@@ -161,14 +193,14 @@ export async function serveDeviceLink(options: DeviceLinkOptions): Promise<void>
           } else await send(request.id, '', 'Unsupported method')
         } catch (error) {
           if (done || signal.aborted) return
-          await send(request.id, '', error instanceof Error ? error.message : 'Could not link device.')
+          await send(request.id, '', safeOutboundError(error))
           fail(error instanceof Error ? error : new Error('Could not link device.'))
         }
       }).catch(error => fail(error instanceof Error ? error : new Error('Could not link device.')))
     },
   }, { relays: link.relays, sources: [], cache: 'network-only', localEcho: false, signal })
   try {
-    await Promise.race([prepareDeviceLinkRoster({ ...options, signal, relays: link.relays }), finished])
+    await Promise.race([prepareDeviceLinkRoster({ ...options, signal, relays: authoritativeRelays }), finished])
     if (signal.aborted) abort()
     else await send(crypto.randomUUID(), link.secret)
     await finished
@@ -181,6 +213,7 @@ export async function serveDeviceLink(options: DeviceLinkOptions): Promise<void>
 export async function approveDeviceConnectLink(link: string, choice: DeviceHistoryChoice, signal: AbortSignal): Promise<void> {
   const { get } = await import('svelte/store')
   const { identity, nostrClient } = await import('./identity')
+  const { relayStore } = await import('./relayStore')
   const { ensureDeviceRegistered, getNdrRuntime } = await import('./privateChats')
   const { saveDeviceHistoryPair } = await import('./deviceHistoryPolicy')
   const account = get(identity)
@@ -188,7 +221,9 @@ export async function approveDeviceConnectLink(link: string, choice: DeviceHisto
   await ensureDeviceRegistered()
   const approver = getNdrRuntime().getState().currentDevicePubkey
   if (!approver) throw new Error('This device is not ready.')
+  const rosterRelays = [...get(relayStore).relays]
   return serveDeviceLink({ link, owner: account.pubkey, approver, runtime: get(nostrClient).runtime, signal,
+    rosterRelays: rosterRelays.length ? rosterRelays : undefined,
     getKnownRoster: () => {
       const state = getNdrRuntime().getState()
       return { devices: state.registeredDevices, createdAt: state.lastAppKeysCreatedAt }

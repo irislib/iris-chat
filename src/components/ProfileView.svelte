@@ -10,7 +10,7 @@
   import { createProfileSessionsStore } from '../lib/profileSessions'
   import { getNdrRuntime } from '../lib/privateChats'
   import { chats } from '../lib/chat'
-  import { generateProxyUrl } from '../lib/imgproxy'
+  import { resolvePictureUrl } from '../lib/profilePicture'
   import { createRuntimeProfileAppKeysStore } from '../lib/profileAppKeysRuntime'
   import type { ProfileAppKeyDevice, ProfileAppKeysState } from '../lib/profileAppKeys'
   import { describeRegisteredDevice } from '../lib/deviceLabels'
@@ -76,11 +76,12 @@
   $effect(() => {
     const pic = profilePicture
     proxiedFullPicture = null
-    if (pic) {
-      generateProxyUrl(pic, { width: 800 }).then(url => {
-        proxiedFullPicture = url
-      })
-    }
+    if (!pic) return
+    let cancelled = false
+    resolvePictureUrl(pic, { width: 800 }).then(url => {
+      if (!cancelled) proxiedFullPicture = url
+    }).catch(() => {})
+    return () => { cancelled = true }
   })
 
   async function handleOpenChat() {
@@ -299,9 +300,9 @@
   </div>
 </div>
 
-{#if showPictureModal && (proxiedFullPicture || profilePicture)}
+{#if showPictureModal && proxiedFullPicture}
   <MediaModal
-    src={(proxiedFullPicture || profilePicture) ?? null}
+    src={proxiedFullPicture}
     nhash={null}
     filename={profileName || animalName}
     type="image"

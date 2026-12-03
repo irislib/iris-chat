@@ -84,7 +84,7 @@ import {
   type StoredInvite
 } from './storage'
 import { updateDMSubscription } from './notifications'
-import { handleGroupEvent, handleGroupRosterFactRumor, receivePrivateGroupRosterFact, groups } from './groups'
+import { handleGroupEvent, receivePrivateGroupRosterFact, groups } from './groups'
 import { parseReceipt, shouldAdvanceStatus, type ReceiptPayload, type MessageStatus } from './receipts'
 import { receiptSettings } from './receiptSettings'
 import { typingSettings } from './typingSettings'
@@ -422,19 +422,27 @@ function startNdrRuntimePoller(): void {
 
 async function handleRuntimeGroupEvent(event: GroupDecryptedEvent): Promise<void> {
   const owner = getPubkey()
-  if (handleGroupRosterFactRumor(event.inner)) return
-  const canonical=parseSerializedGroupRuntimeRumor(event.inner.content) ?? event.inner
-  const groupId=canonical.tags.find(tag=>tag[0]==='l')?.[1]
-  if (groupId && !get(groups).has(groupId)) throw new Error('Waiting for group membership')
-  const sender = event.senderOwnerPubkey || event.senderDevicePubkey || event.inner.pubkey
-  await handleGroupEvent(event.inner, sender, {id:event.outerEventId}, event.senderDevicePubkey)
+  // Never accept unauthenticated group roster mutations over shared sender-key channels.
+  // Roster updates arrive only via authenticated pairwise sessions (receivePrivateGroupRosterFact)
+  // or signature-verified events (handleGroupRosterFactEvent / applySyncedGroupRosterFact).
+  if (event.inner.kind === 37368) return
+  const canonical = parseSerializedGroupRuntimeRumor(event.inner.content) ?? event.inner
+  if (canonical.kind === 37368) return
+  const groupId = canonical.tags.find(tag => tag[0] === 'l')?.[1]
+  if (!groupId || (event.groupId && groupId !== event.groupId)) return
+  if (canonical !== event.inner) {
+    const allowedAuthors = [event.senderOwnerPubkey, event.senderDevicePubkey].filter(Boolean)
+    if (!allowedAuthors.length || !allowedAuthors.includes(canonical.pubkey)) return
+  }
+  if (!get(groups).has(groupId)) throw new Error('Waiting for group membership')
+  const sender = event.senderOwnerPubkey || event.senderDevicePubkey
+  if (!sender) return
+  await handleGroupEvent(canonical, sender, { id: event.outerEventId }, event.senderDevicePubkey)
   if (!owner || getPubkey() !== owner) throw new Error('Account changed')
   if (event.outerEventId) {
-    const inner = parseSerializedGroupRuntimeRumor(event.inner.content) ?? event.inner
-    const groupId = inner.tags.find(tag => tag[0] === 'l')?.[1]
-    if (groupId) await saveProcessedEvent({
-      id:event.outerEventId,chatId:`group:${groupId}`,kind:inner.kind,content:inner.content,
-      messageId:inner.id,author:sender,createdAtSecs:inner.created_at,isSelfMessage:sender === owner,timestamp:Date.now(),
+    await saveProcessedEvent({
+      id: event.outerEventId, chatId: `group:${groupId}`, kind: canonical.kind, content: canonical.content,
+      messageId: canonical.id, author: sender, createdAtSecs: canonical.created_at, isSelfMessage: sender === owner, timestamp: Date.now(),
     })
   }
 }
@@ -1257,13 +1265,15 @@ export async function handleManagerEvent(
     meta
   )
 
+  if (!isFromSelf && (await isPrivatelyBlocked(myPubkey, chatId) || !await privateHistoryAllowed(myPubkey, chatId, rumor.created_at))) return
+
   let policyCtx = getMessageRequestPolicyContext()
   const existing = get(chats).get(chatId)
   const groupConnection = !existing && Array.from(get(groups).values()).some(group => group.members.includes(chatId))
   const acceptedLocalInvite = !isFromSelf && !policyCtx.rejectedChats?.[chatId] &&
     (!(groupConnection || groupInviteConnections.has(chatId)) || (rumor.kind === CHAT_MESSAGE_KIND && !!rumor.content.trim())) && await isChatFromLocalInvite(chatId)
   if (!existing && !acceptedLocalInvite && (rumor.kind !== CHAT_MESSAGE_KIND || !rumor.content.trim())) {
-    if (isTyping(rumor) && !isFromSelf) {
+    if (isTyping(rumor) && !isFromSelf && !shouldIgnoreIncomingEvent({ recipientPubkey: chatId, messages: [] }, false, policyCtx)) {
       const expiresAt = getExpirationTimestampSeconds(rumor)
       if (expiresAt !== undefined && expiresAt <= Math.floor(Date.now() / 1000)) clearRemoteTyping(chatId)
       else setRemoteTyping(chatId, rumor.created_at)
@@ -1283,7 +1293,6 @@ export async function handleManagerEvent(
   )
   if (shouldIgnore) return
 
-  if (!isFromSelf && (await isPrivatelyBlocked(myPubkey, chatId) || !await privateHistoryAllowed(myPubkey, chatId, rumor.created_at))) return
   const chatSession = await ensureManagerChat(chatId, { bootstrapOnly: !existing && (rumor.kind !== CHAT_MESSAGE_KIND || !rumor.content.trim()) })
   if (groupInviteConnections.has(chatId) && chatSession.bootstrapOnly && !chatSession.messages.length) {
     await markGroupInviteConnection(chatId)
@@ -1384,18 +1393,17 @@ export async function acceptInvite(invite: ChatInvite): Promise<ChatSession> {
     return chatSession
   }
 
-  const ownerPublicKey = invite.invite.ownerPubkey || invite.invite.inviter
-  const existing = get(chats).get(ownerPublicKey)
-
   if (isNip07Login() && !hasNip44Support()) {
     throw new Error('NIP-07 extension does not support NIP-44')
   }
 
   // Registration must finish before the handshake captures its device proof.
   // An account key alone is not evidence available to the receiving device.
+  // Do NOT pass an unverified { ownerPublicKey } hint from untrusted invite payloads;
+  // let SessionManager.resolveInviteOwnerRouting verify owner AppKeys before attributing owner identity.
   const runtime = await waitForSendReadyRuntime()
-  const accepted = await runtime.acceptInvite(invite.invite, { ownerPublicKey })
-  const chatTarget = accepted.ownerPublicKey || ownerPublicKey
+  const accepted = await runtime.acceptInvite(invite.invite)
+  const chatTarget = accepted.ownerPublicKey || invite.invite.inviter
   const chatSession = await ensureManagerChat(chatTarget)
   acceptChat(chatSession.recipientPubkey)
   updateDMSubscription()
@@ -1729,6 +1737,14 @@ export async function sendMessage(chatSession: ChatSession, text: string, replyT
   if (replyTo) {
     tags.push(['e', replyTo, '', 'reply'])
   }
+  const configuredTtlSeconds = expirationStore.getExpiration(chatSession.id)
+  const expiresAt =
+    configuredTtlSeconds && configuredTtlSeconds > 0
+      ? Math.floor(Date.now() / 1000) + configuredTtlSeconds
+      : undefined
+  if (expiresAt !== undefined) {
+    tags.push(['expiration', String(expiresAt)])
+  }
 
   const rumor = buildTextRumor(
     text,
@@ -1752,6 +1768,7 @@ export async function sendMessage(chatSession: ChatSession, text: string, replyT
     timestamp: Date.now(),
     isMine: true,
     ...(replyTo && { replyTo }),
+    ...(expiresAt !== undefined && { expiresAt }),
   }
 
   // A rendered pending message must survive a reload, including while offline.

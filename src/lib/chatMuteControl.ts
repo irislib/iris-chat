@@ -33,7 +33,7 @@ export async function receiveChatMuteControl(rumor: Rumor, meta?: OnEventMeta): 
   if (!owner || meta?.senderOwnerPubkey !== owner || !sender ||
     sender === state.identityPubkey || !state.isCurrentDeviceRegistered ||
     !state.registeredDevices.some(device => device.identityPubkey === sender) ||
-    (rumor.pubkey !== owner && rumor.pubkey !== sender)) return
+    (rumor.pubkey !== owner && rumor.pubkey !== sender) || rumor.content.length > 64 * 1024) return
   let value
   try { value = JSON.parse(rumor.content) } catch { return }
   if (value?.type !== 'chat-mute' || value.v !== 1 || !isChatMuteState(value.mute)) return

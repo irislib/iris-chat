@@ -29,10 +29,14 @@ function approvalErrorMessage(error: unknown): string {
   return 'Your other device could not approve this link. Try again.'
 }
 
+const isLoopbackHost = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
+
 export function signerRelayUrls(values: string[]): string[] {
+  const isHttpsOrigin = typeof location !== 'undefined' && location.protocol === 'https:'
   const urls = [...new Set(values.map(value => {
     const url = new URL(value)
-    if (!['wss:', 'ws:'].includes(url.protocol) || url.username || url.password || url.hash) {
+    const wsAllowed = url.protocol === 'ws:' && !isHttpsOrigin && isLoopbackHost(url.hostname)
+    if ((url.protocol !== 'wss:' && !wsAllowed) || url.username || url.password || url.hash) {
       throw new Error('Invalid signer message server.')
     }
     return url.toString()
@@ -216,7 +220,8 @@ export class RemoteSigner {
       this.remember(event.id)
       if (response.result === 'auth_url') {
         const url = new URL(String(response.error))
-        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid signer approval link.')
+        const httpLoopback = url.protocol === 'http:' && isLoopbackHost(url.hostname)
+        if ((url.protocol !== 'https:' && !httpLoopback) || url.username || url.password) throw new Error('Invalid signer approval link.')
         this.options.onAuthUrl?.(url.toString())
         return
       }

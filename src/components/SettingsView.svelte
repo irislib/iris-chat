@@ -186,8 +186,9 @@
     const url = newRelayUrl.trim()
     if (!url) return
     try {
-      new URL(url)
-      if (!url.startsWith('wss://') && !url.startsWith('ws://')) return
+      const parsed = new URL(url)
+      const loopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]'
+      if ((parsed.protocol !== 'wss:' && !(parsed.protocol === 'ws:' && loopback)) || parsed.username || parsed.password || parsed.hash) return
     } catch { return }
     relayStore.addRelay(url)
     newRelayUrl = ''
@@ -505,10 +506,14 @@
   }
 
   function handleSaveServerUrl() {
-    notificationSettings.setServerUrl(serverUrlInput)
-    statusMessage = { type: 'success', text: 'Server URL saved' }
-    // Reload subscriptions with new server URL
-    loadSubscriptions()
+    try {
+      notificationSettings.setServerUrl(serverUrlInput)
+      statusMessage = { type: 'success', text: 'Server URL saved' }
+      // Reload subscriptions with new server URL
+      loadSubscriptions()
+    } catch (error) {
+      statusMessage = { type: 'error', text: getErrorMessage(error, 'Invalid server URL') }
+    }
   }
 
   async function loadSubscriptions() {

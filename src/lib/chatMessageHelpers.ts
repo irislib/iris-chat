@@ -9,11 +9,12 @@ export function cloneReactions(
   reactions?: Record<string, string[]>,
 ): Record<string, string[]> | undefined {
   if (!reactions) return undefined
-  const copy: Record<string, string[]> = {}
+  const copy: Record<string, string[]> = Object.create(null)
   for (const [emoji, users] of Object.entries(reactions)) {
+    if (emoji === '__proto__' || emoji === 'constructor' || emoji === 'prototype' || !Array.isArray(users)) continue
     copy[emoji] = [...users]
   }
-  return copy
+  return { ...copy }
 }
 
 export function storedMessageToChatMessage(

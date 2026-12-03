@@ -55,7 +55,7 @@ import {
   waitForSendReadyRuntime,
   waitForNdrRuntime,
 } from './privateChats'
-import { getEventHash, type VerifiedEvent } from 'nostr-tools'
+import { getEventHash, verifyEvent, type VerifiedEvent } from 'nostr-tools'
 import {
   saveGroup as saveGroupToDb,
   getAllGroups,
@@ -397,11 +397,19 @@ export async function applySyncedGroupRosterFact(event: VerifiedEvent): Promise<
   if (current) await saveGroupState(current)
 }
 
-export function handleGroupRosterFactRumor(rumor: Rumor): boolean {
+export function handleGroupRosterFactRumor(rumor: Rumor, authenticatedSender?: string): boolean {
   if (!isGroupRosterFactEvent(rumor)) return false
 
   try {
-    return applyGroupRosterFact(parseGroupRosterFactRumor(rumor as GroupRosterFactRumor))
+    if (authenticatedSender) {
+      if (rumor.pubkey !== authenticatedSender) return false
+      const fact = parseGroupRosterFactRumor(rumor as GroupRosterFactRumor)
+      return applyGroupRosterFact({ ...fact, signerPubkey: authenticatedSender })
+    }
+    // Without a transport-authenticated sender, require a valid Schnorr signature.
+    const candidate = rumor as Partial<VerifiedEvent>
+    if (typeof candidate.sig !== 'string' || !verifyEvent(candidate as VerifiedEvent)) return false
+    return applyGroupRosterFact(parseGroupRosterFactEvent(structuredClone(candidate as VerifiedEvent)))
   } catch {
     return false
   }
@@ -831,9 +839,13 @@ export function handleGroupEvent(rumor: Rumor, sender: string, outer?: OuterEven
   const owner = getPubkey()
   const operation = (incomingGroupQueues.get(groupId) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     let delay = 1000
-    while (getPubkey() === owner) {
+    for (let attempt = 0; attempt < 5 && getPubkey() === owner; attempt++) {
       try { await processGroupEvent(canonical, sender, outer, device); return }
       catch (error) {
+        if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) {
+          console.warn('[groups] Dropping invalid incoming group event:', error)
+          return
+        }
         console.warn('[groups] Could not save incoming message change; retrying:', error)
         await new Promise(resolve => setTimeout(resolve, delay))
         delay = Math.min(delay * 2, 30000)
@@ -886,20 +898,20 @@ async function processGroupEvent(
     return
   }
 
+  const group = get(groups).get(groupId)
+  if (!group || !owner || !group.members.includes(owner) || !group.members.includes(senderPubkey)) return
+
   if (rumor.kind === MESSAGE_EDIT_KIND || rumor.kind === MESSAGE_DELETE_KIND) {
-    const owner = getPubkey()
-    if (owner) await captureMessageMutation(owner, `group:${groupId}`, rumor, senderPubkey)
+    await captureMessageMutation(owner, `group:${groupId}`, rumor, senderPubkey)
     return
   }
 
   if (rumor.kind === CHAT_SETTINGS_KIND) {
     if (rumor.id && getEventHash(rumor) !== rumor.id) return
-    const group = get(groups).get(groupId)
-    if (!group?.admins?.includes(senderPubkey)) return
+    if (group.accepted === false || !group.admins?.includes(senderPubkey)) return
     const settings = parseChatSettingsContent(rumor.content)
     if (settings) {
-      const owner = getPubkey()
-      if (owner) await applyGroupSettingsRecord(owner, { ...controlClock(rumor), groupId, author: senderPubkey, messageTtlSeconds: settings.messageTtlSeconds })
+      await applyGroupSettingsRecord(owner, { ...controlClock(rumor), groupId, author: senderPubkey, messageTtlSeconds: settings.messageTtlSeconds })
     }
     return
   }
@@ -1075,7 +1087,7 @@ function sendGroupReceipt(groupId: string, type: MessageStatus, messageIds: stri
     const requested = new Set(messageIds), byAuthor = new Map<string, string[]>()
     for (const message of get(groupMessages).get(groupId) ?? []) {
       const author = message.senderPubkey?.toLowerCase()
-      if (message.isMine || !author || author === owner || !/^[0-9a-f]{64}$/.test(author) || !requested.delete(message.id)) continue
+      if (message.isMine || !author || author === owner || !/^[0-9a-f]{64}$/.test(author) || !group.members.includes(author) || !requested.delete(message.id)) continue
       const ids = byAuthor.get(author) ?? []
       ids.push(message.id)
       byAuthor.set(author, ids)
@@ -1262,6 +1274,8 @@ export function acceptGroupInvitation(groupId: string): void {
     return g
   })
   saveGroupState(updated)
+  const owner = getPubkey()
+  if (owner) void restoreGroupSettings(owner, groupId).catch(() => {})
 
   syncNativeGroupTransport(groupId)
 }
