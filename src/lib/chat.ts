@@ -84,6 +84,7 @@ import {
   type StoredInvite
 } from './storage'
 import { updateDMSubscription } from './notifications'
+import { ensureVerifiedInviteOwnerAppKeys } from './inviteOwnerVerification'
 import { handleGroupEvent, receivePrivateGroupRosterFact, groups } from './groups'
 import { parseReceipt, shouldAdvanceStatus, type ReceiptPayload, type MessageStatus } from './receipts'
 import { receiptSettings } from './receiptSettings'
@@ -1400,8 +1401,10 @@ export async function acceptInvite(invite: ChatInvite): Promise<ChatSession> {
   // Registration must finish before the handshake captures its device proof.
   // An account key alone is not evidence available to the receiving device.
   // Do NOT pass an unverified { ownerPublicKey } hint from untrusted invite payloads;
-  // let SessionManager.resolveInviteOwnerRouting verify owner AppKeys before attributing owner identity.
+  // pre-fetch owner-signed AppKeys and let SessionManager.resolveInviteOwnerRouting
+  // verify owner identity before attributing the chat.
   const runtime = await waitForSendReadyRuntime()
+  await ensureVerifiedInviteOwnerAppKeys(runtime, invite.invite)
   const accepted = await runtime.acceptInvite(invite.invite)
   const chatTarget = accepted.ownerPublicKey || invite.invite.inviter
   const chatSession = await ensureManagerChat(chatTarget)

@@ -3,6 +3,7 @@ import { addGroupMember as addMember, type Rumor, type OnEventMeta } from 'nostr
 import { getPubkey } from './identity'
 import { isPrivatelyBlocked } from './privateStateStore'
 import { getNdrRuntime, waitForSendReadyRuntime } from './privateChats'
+import { ensureVerifiedInviteOwnerAppKeys } from './inviteOwnerVerification'
 import { createInvite, personalInviteRecord, inviteFromRecord, markGroupInviteConnection, buildManagerRumorOptions } from './chat'
 import { groups, publishAdmittedGroup, canSendToGroup, isAdmin, type Group } from './groups'
 import { db } from './storage'
@@ -64,7 +65,11 @@ export async function requestGroupJoin(record: InviteRecord): Promise<string> {
   if (record.type !== 'group' || !record.groupId || !record.token) throw new Error('Invalid group invite')
   const owner = getPubkey(); if (!owner) throw new Error('Not logged in')
   const runtime = await waitForSendReadyRuntime()
-  const accepted = await runtime.acceptInvite(inviteFromRecord(record))
+  const parsedInvite = inviteFromRecord(record)
+  if (parsedInvite) {
+    await ensureVerifiedInviteOwnerAppKeys(runtime, parsedInvite)
+  }
+  const accepted = await runtime.acceptInvite(parsedInvite)
   if (accepted?.ownerPublicKey && accepted.ownerPublicKey !== record.invite.owner) {
     throw new Error('Could not verify group invite issuer.')
   }
