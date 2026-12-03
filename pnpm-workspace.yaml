@@ -6,9 +6,9 @@ overrides:
   '@hashtree/core': $@hashtree/core
   '@hashtree/dexie': $@hashtree/dexie
   '@hashtree/fips-transport': $@hashtree/fips-transport
-  '@hashtree/index': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-index-0.1.16.tgz
+  '@hashtree/index': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.61/hashtree-index-0.1.19.tgz
   '@hashtree/mesh': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.27/hashtree-mesh-0.3.3.tgz
-  '@hashtree/nostr': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-nostr-0.2.8.tgz
+  '@hashtree/nostr': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.61/hashtree-nostr-0.2.10.tgz
   '@hashtree/nostr-pubsub': $@hashtree/nostr-pubsub
   '@hashtree/worker': $@hashtree/worker
   nostr-pubsub: $nostr-pubsub
