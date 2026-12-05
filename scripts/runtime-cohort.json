@@ -52,10 +52,10 @@
       "integrity": "sha512-gOmPIWQOD9wqEU2D5IMFDUeEDOeLmekBfRmSZfeKxgG1+dBoRDcLpZKQPYSXBzXbEjpJ9/wDLkmxO8T8QgOZhw=="
     },
     "@hashtree/fips-transport": {
-      "version": "0.5.9",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.68/hashtree-fips-transport-0.5.9.tgz",
-      "sha256": "7b18b12270c84b3342652992c43e8b941010ca9dcb13e27aa8243d8fc7e9ceb7",
-      "integrity": "sha512-XtPX64CglgF7UWUm0BVanxafxafr9iu7y1LIu5DnkosP6K8RoLnQPIDSsBiElRghoxo3cKgVI5KbMCBkYUe8WA=="
+      "version": "0.5.10",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.69/hashtree-fips-transport-0.5.10.tgz",
+      "sha256": "e184cfb6766fe24fc6694c00d3ccb5e3e294598ff465c65d263a0865815948f4",
+      "integrity": "sha512-1USJwgvu5kSGxfiuTxWak0s2zlfpAWqwNwsohODYV6hial7P/++qqo6tc/jmf8gX942TYkETbq4j5AJ8zQ7Q4Q=="
     },
     "@hashtree/nostr-pubsub": {
       "version": "0.1.20",
