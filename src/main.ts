@@ -2,9 +2,13 @@ import 'virtual:uno.css'
 import './app.css'
 import App from './App.svelte'
 import { mount } from 'svelte'
+import { installChunkRecovery } from '@iris/svelte-ui/chunkRecovery'
 import { initServiceWorker } from './swInit'
 import { initTheme } from './lib/theme'
 
+installChunkRecovery({
+  canReload: () => !document.querySelector('[data-testid="call-screen"]:not([data-status="ended"])'),
+})
 initTheme()
 
 // Prevent pinch-to-zoom on iOS

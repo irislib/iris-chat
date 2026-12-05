@@ -10,8 +10,12 @@ const cohort = JSON.parse(await readFile(new URL('scripts/runtime-cohort.json', 
 const releases = {
   ...cohort.packages,
   "@iris/profile-events": {
-    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.13/iris-profile-events-0.1.0.tgz",
-    "integrity": "sha512-f61CH/ygvxssR12uvIgWJGcFkYCr4gXoxR/FR2nglqDmHCLtvuR4RPsM47d5ppL8eP64iUK06RjO055ZhwN3Rw=="
+    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.15/iris-profile-events-0.2.0.tgz",
+    "integrity": "sha512-B6groCtJFzoSCQ66ovQhDkAHcSWtN/JBNyojYmxUOGm6wgi3p1oLZ5btbGby/qzMsBFLOh9uIJ4kJBVVuxHKeQ=="
+  },
+  "@iris/svelte-ui": {
+    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.20/iris-svelte-ui-0.1.8.tgz",
+    "integrity": "sha512-ZdGmYN2ibXpbeyJggEhIYw5PWpGmcvPYOplqKBlkLD7LNcdflncB9sAQl+SMtYbjCpH2DQGtl9ni4NfgZT3bBg=="
   },
   "nostr-pubsub-reconcile": {
     "url": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-reconcile-ts-v0.1.3/nostr-pubsub-reconcile-0.1.3.tgz",
