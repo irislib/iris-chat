@@ -44,28 +44,55 @@ function observeProvider(node: FipsNode, blocks: Map<string, Uint8Array>) {
   const requests: { peer: string; wire: Uint8Array }[] = []
   const tasks = new Set<Promise<void>>()
   let closed = false, pumping = false, rejectNext = false, hold = false
+  const readExact = async (connection: ConnectionId, size: number): Promise<Uint8Array | null> => {
+    const out = new Uint8Array(size); let length = 0
+    const deadline = Date.now() + 5000
+    while (!closed && length < size && Date.now() < deadline) {
+      const bytes = await tcp.read(connection, size - length)
+      if (bytes.length) { out.set(bytes, length); length += bytes.length }
+      else {
+        if (await tcp.isReadClosed(connection)) return null
+        await pause()
+      }
+    }
+    return !closed && length === size ? out : null
+  }
   const serve = async (connection: ConnectionId) => {
     const peer = (await tcp.peer(connection))!
-    const chunks: Uint8Array[] = []; let length = 0
-    const deadline = Date.now() + 5000
-    while (!closed && length < 36 && Date.now() < deadline) {
-      const bytes = await tcp.read(connection, 36 - length)
-      chunks.push(bytes); length += bytes.length
-      if (length < 36) await pause()
+    while (!closed) {
+      const head = await readExact(connection, 4)
+      if (!head || head[0] !== 0x48) return
+      const version = head[1]
+      if (version === 2 && head[2] === 2) {
+        if (!await readExact(connection, 4)) return
+        continue
+      }
+      const bodyLen = version === 2 ? 36 : 32
+      const body = await readExact(connection, bodyLen)
+      if (!body) return
+      const wire = new Uint8Array(4 + bodyLen); wire.set(head, 0); wire.set(body, 4)
+      requests.push({ peer, wire })
+      if (rejectNext) { rejectNext = false; await tcp.abort(connection); return }
+      if (hold) return
+      const hashOffset = version === 2 ? 8 : 4
+      const data = blocks.get(toHex(wire.slice(hashOffset)))
+      if (version === 2) {
+        const reply = new Uint8Array(12 + (data?.length ?? 0))
+        reply.set([0x48, 2, data ? 1 : 0, 1])
+        reply.set(wire.slice(4, 8), 4)
+        new DataView(reply.buffer).setUint32(8, data?.length ?? 0)
+        if (data) reply.set(data, 12)
+        await tcp.write(connection, reply)
+        continue
+      }
+      const reply = new Uint8Array(7 + (data?.length ?? 0))
+      reply.set([0x48, 1, data ? 1 : 0])
+      new DataView(reply.buffer).setUint32(3, data?.length ?? 0)
+      if (data) reply.set(data, 7)
+      await tcp.write(connection, reply)
+      await tcp.close(connection)
+      return
     }
-    if (closed || length !== 36) return
-    const wire = new Uint8Array(36); let offset = 0
-    for (const chunk of chunks) { wire.set(chunk, offset); offset += chunk.length }
-    requests.push({ peer, wire })
-    if (rejectNext) { rejectNext = false; await tcp.abort(connection); return }
-    if (hold) return
-    const data = blocks.get(toHex(wire.slice(4)))
-    const reply = new Uint8Array(7 + (data?.length ?? 0))
-    reply.set([0x48, 1, data ? 1 : 0])
-    new DataView(reply.buffer).setUint32(3, data?.length ?? 0)
-    if (data) reply.set(data, 7)
-    await tcp.write(connection, reply)
-    await tcp.close(connection)
   }
   const timer = setInterval(() => {
     if (closed || pumping) return
@@ -106,9 +133,10 @@ it('keeps provider requests anonymous on real wire retries, restart, and shutdow
   expect(await first.get(hash)).toEqual(bytes)
   expect(server.requests).toHaveLength(2)
   const anonymous = server.requests[0]!.peer
-  const expected = new Uint8Array(36); expected.set([0x48, 1, 1, 0]); expected.set(hash, 4)
+  const expectedV1 = new Uint8Array(36); expectedV1.set([0x48, 1, 1, 0]); expectedV1.set(hash, 4)
+  const expectedV2 = new Uint8Array(40); expectedV2.set([0x48, 2, 1, 0, 0, 0, 0, 1]); expectedV2.set(hash, 8)
   for (const request of server.requests) {
-    expect(request.wire).toEqual(expected)
+    expect(request.wire).toEqual(request.wire[1] === 2 ? expectedV2 : expectedV1)
     expect(request.peer).toBe(anonymous)
     expect(request.peer.slice(2)).not.toBe(deviceKey.slice(2))
     expect(request.peer.slice(2)).not.toBe(toHex(owner.xOnlyPubkey))
