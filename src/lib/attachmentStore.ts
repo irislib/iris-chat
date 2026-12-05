@@ -1,4 +1,4 @@
-import Dexie, { type Table } from 'dexie'
+import Dexie, { type Table, type Transaction } from 'dexie'
 import { toHex, sha256, type Hash, type Store } from '@hashtree/core'
 
 export const ATTACHMENT_CACHE_BYTES = 1024 * 1024 * 1024
@@ -29,8 +29,8 @@ export class AttachmentStore implements Store {
     this.db = new Dexie(name)
     this.db.version(3).stores({ blobs: '&hashHex,lastAccess', accesses: '&hashHex,lastAccess' })
     this.db.version(4).stores({ blobs: '&hashHex,lastAccess', accesses: '&hashHex,lastAccess,safe', files: '&id,owner,created,state', usage: '&key' })
-    // The shared DexieStore also used version 4, with different accounting tables.
-    this.db.version(5).stores({}).upgrade(async tx => {
+    // The shared DexieStore also used versions 4 and 5, with different accounting tables.
+    const migrateLegacyBlobs = async (tx: Transaction) => {
       const accesses = tx.table<Access, string>('accesses')
       let bytes = 0, blocks = 0, after = ''
       while (true) {
@@ -45,7 +45,9 @@ export class AttachmentStore implements Store {
         bytes += data.byteLength; blocks++; after = hashHex
       }
       await tx.table('usage').put({ key: 'total', bytes, blocks })
-    })
+    }
+    this.db.version(5).stores({}).upgrade(migrateLegacyBlobs)
+    this.db.version(6).stores({ blobs: '&hashHex,lastAccess', accesses: '&hashHex,lastAccess,safe', files: '&id,owner,created,state', usage: '&key' }).upgrade(migrateLegacyBlobs)
     this.blobs = this.db.table('blobs'); this.accesses = this.db.table('accesses')
     this.files = this.db.table('files'); this.usage = this.db.table('usage')
   }
