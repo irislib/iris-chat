@@ -71,39 +71,39 @@
     },
     "@fips/core": {
       "version": "0.0.64",
-      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.69/fips-core-0.0.64.tgz",
-      "sha256": "5bb3d371490d1c593dc4ae8f4e0f69b2d8bc439189cf2ef212056a9d471bc002",
-      "integrity": "sha512-5xxSTUR9/CLXlsk/N6XDtXnL7fwisgytfNF6gf9J7Jj28aroXcMivd/f8g1gUMfmZuyAZf5Lhfakh2H3qigMrw=="
+      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-core-0.0.65.tgz",
+      "sha256": "14e6b33c44a3a61ca91878feb4766cd8676bfbc325b837ce4791898aba19f201",
+      "integrity": "sha512-TMJyKDXPvti83C1Im0h96a/ysf9Cz47jnfFAt3RfVb2KnQ6F3xejnjihzvPPN+T0gFVK6bWnYVdWBCgMIzds5g=="
     },
     "@fips/browser": {
       "version": "0.0.29",
-      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.69/fips-browser-0.0.29.tgz",
-      "sha256": "415fd89e224820743fdc4d0dbc8d0a4207ccecf8e96cad766cc61167bc496d94",
-      "integrity": "sha512-nZ3a0mXV6W9VcCPa/lwV1nnpAMCo+UMK19iDL9ChGqY02nFjvWiVB4lOxgBHWN5mPorKKfFrUNB3wcxVD5FGFQ=="
+      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-browser-0.0.30.tgz",
+      "sha256": "fe55e6788d30abcf54f0e5c0a7c508d1404d2eed912d133ca94f5eeda63b9d67",
+      "integrity": "sha512-h3vpF9wDh2Exn3Ifv2rajGIa8qpyi/MMQkn6Z2CqWnQwIWMethYVqMmlW/htwtJ2pKeqgJBwEMSQ7BDcmFnl1w=="
     },
     "@fips/transport-ethernet": {
       "version": "0.0.46",
-      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.69/fips-transport-ethernet-0.0.46.tgz",
-      "sha256": "855665957dcb58a3eca1ee0875923dd25de23344c8c90dca21aab2587dfff84f",
-      "integrity": "sha512-T6wd1+6ZQ54/sf4i+ppaGq6eYvNKr53pWHkwO/7sgGWDm3QzZjtjqJs+g2Fx1Jw9N4OMq2XzjgeC+Bv2lS94Yw=="
+      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-transport-ethernet-0.0.47.tgz",
+      "sha256": "ea8e1919680f3947898b1905bd73e3e7fc208591b0a1e2d255003131d050bc58",
+      "integrity": "sha512-4on1oCLIU63sK9qezr1OkAQkkXCuFIqffqqEF9M6zboy1Y/zBt/IP9jJYcvGhCw5rCq7YpICUou/g5NGuW5ykg=="
     },
     "@fips/transport-memory": {
       "version": "0.0.24",
-      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.69/fips-transport-memory-0.0.24.tgz",
-      "sha256": "64a0ba315d36a1de3beb285e09572ff339affc14b8d81e65f54a432a2ba7d0cd",
-      "integrity": "sha512-3U4JERiu2ft18wtMu3wNExJ5RiRGiBag1dz+98lnHF3+8vehqc3H1UprgNE1sKZNBdm3212Q55YMDwtIFKnhuA=="
+      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-transport-memory-0.0.25.tgz",
+      "sha256": "5b0bae5f84a6d0ff307be666ff086253a5d28eaca6f0ddbf73f5d58f6a4a464d",
+      "integrity": "sha512-TSmHvGnoYSuhN5DQD9wOxmUdXEWkVNNU8eEEEOLQYRuzpatg2eN4U96jIRmle6nDBiXFbo6RpgFwrCpLI6tLFA=="
     },
     "@fips/transport-webrtc": {
       "version": "0.0.68",
-      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.69/fips-transport-webrtc-0.0.68.tgz",
-      "sha256": "b06e57ff21991df45c589d992f342201d394a277d4b2281eb22875d868b757b5",
-      "integrity": "sha512-woi2NpwbgFRg/AK9mXi6WWlbnvzIK1EGwvqQEUYGfHD2RvTK7IAxeXxSEwRnJnpffUdP05hdvVOv4y0e/mKULw=="
+      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-transport-webrtc-0.0.69.tgz",
+      "sha256": "ee85748e5f837c635fa1420e64e85d0ebccdca84879ed3c3c55fff573e71d819",
+      "integrity": "sha512-o0DkazRYhOkh8LerHBXIbFG6timejigDD8331py5VFGxSOOeu6yUDkQbhH4GJwA1rF8pRaqIHcV1L6pDnEzANQ=="
     },
     "@fips/transport-websocket": {
       "version": "0.0.22",
-      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.69/fips-transport-websocket-0.0.22.tgz",
-      "sha256": "023d00279833228764c2ddb6b13b0358deda852486217b525cbc3dc1d5e344e8",
-      "integrity": "sha512-UrcCGMzlnt568WYGiwMZBxQo2WoAkUawefqTF9KgJz+hvUNpKmmBfREj9eV+/0LEGxOyYMRFuhnF+FPFAend1w=="
+      "url": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.70/fips-transport-websocket-0.0.23.tgz",
+      "sha256": "415950d1c55e79b9367e6873a1706285dd811e91498f405e4e0a90d1d86cc549",
+      "integrity": "sha512-UZy48N4j7GZVYkdwH0frLXgLiOIfB7XsUSo67ef6NdHrb3vjgNFF7vIRUH5nthEPHwn6WH1TiCiEYTofFndnlQ=="
     },
     "nostr-pubsub": {
       "version": "0.5.46",
