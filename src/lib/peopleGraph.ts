@@ -1,5 +1,8 @@
 import { SocialGraph } from 'nostr-social-graph'
-import { verifyEvent, type Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools'
+import { verifyEvent, warmupVerifier } from 'nostr-pubsub/verify'
+
+void warmupVerifier()
 import { get, writable } from 'svelte/store'
 import Dexie from 'dexie'
 import { identity, nostrClient } from './identity'

@@ -1,4 +1,5 @@
-import { validateEvent, verifyEvent, type VerifiedEvent } from 'nostr-tools'
+import { validateEvent, type VerifiedEvent } from 'nostr-tools'
+import { verifyEvent } from 'nostr-pubsub/verify'
 import type { NostrEvent, RuntimePublishOptions } from 'nostr-pubsub'
 import { hasMetadataPrivacyVersion } from 'nostr-double-ratchet'
 import { assertPrivatePublicationPolicy } from './privatePublishPolicy'

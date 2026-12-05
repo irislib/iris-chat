@@ -5,7 +5,8 @@ import { privateEventState, validMessageRead, type MessageReadState } from './pr
 import { parsePrivateContactFact, type PrivateContactFact } from 'nostr-social-graph/privateContactFacts'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { verifyEvent, type Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools'
+import { verifyEvent } from 'nostr-pubsub/verify'
 import type { DeviceSyncGroup, DeviceSyncMessage } from './deviceSyncProtocol'
 
 export type DeviceSyncScope = 'history' | 'state'

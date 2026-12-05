@@ -1,5 +1,6 @@
 import { hasMetadataPrivacyVersion } from 'nostr-double-ratchet'
-import { verifyEvent, type Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools'
+import { verifyEvent } from 'nostr-pubsub/verify'
 import { db } from './storage'
 
 const prefix='iris-invite-response:v2:'

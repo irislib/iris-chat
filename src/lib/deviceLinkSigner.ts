@@ -1,5 +1,6 @@
 import { AppKeys, type DeviceEntry } from 'nostr-double-ratchet'
-import { finalizeEvent, generateSecretKey, getPublicKey, nip44, verifyEvent, type Event, type EventTemplate, type UnsignedEvent, type VerifiedEvent } from 'nostr-tools'
+import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type Event, type EventTemplate, type UnsignedEvent, type VerifiedEvent } from 'nostr-tools'
+import { verifyEvent } from 'nostr-pubsub/verify'
 import { fetchSignerRoster, fetchSignerRosterHeads, validateSignerAuthorization } from './signerAuthorization'
 import { signerRelayUrls, type SignerRuntime } from './remoteSigner'
 import type { DeviceHistoryChoice } from './deviceHistoryPolicy'

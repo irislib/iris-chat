@@ -1,4 +1,5 @@
-import { finalizeEvent, generateSecretKey, getEventHash, verifyEvent, type VerifiedEvent } from 'nostr-tools'
+import { finalizeEvent, generateSecretKey, getEventHash, type VerifiedEvent } from 'nostr-tools'
+import { verifyEvent } from 'nostr-pubsub/verify'
 import { hasMetadataPrivacyVersion, Invite, type Rumor } from 'nostr-double-ratchet'
 import { CALL_CODEC, validCallId } from './callProtocol'
 import { namesNoRecipient } from './workerPublicationPolicy'

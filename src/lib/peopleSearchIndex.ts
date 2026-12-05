@@ -1,6 +1,7 @@
 import { HashTree, LinkType, fromHex, objectKeyFromHex, nhashDecode, toHex, type CID, type Store, type TreeEntry } from '@hashtree/core'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { nip19, verifyEvent, type Event } from 'nostr-tools'
+import { nip19, type Event } from 'nostr-tools'
+import { verifyEvent } from 'nostr-pubsub/verify'
 import type { PeopleSubscribe } from './messagingPeople'
 import type { Profile } from './profile'
 import { peopleSearchScore } from './peopleSearch'

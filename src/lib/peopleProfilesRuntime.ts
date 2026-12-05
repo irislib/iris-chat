@@ -1,5 +1,8 @@
 import { readable } from 'svelte/store'
-import { verifyEvent, type Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools'
+import { verifyEvent, warmupVerifier } from 'nostr-pubsub/verify'
+
+void warmupVerifier()
 import { createNostrSubscribe } from './profileAppKeysRuntime'
 import { addProfileToCache, observeSignedProfile, getCachedPeopleProfiles, type Profile } from './profile'
 import { getPeopleProfilesFromStorage } from './storage'

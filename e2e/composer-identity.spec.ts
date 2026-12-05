@@ -1,12 +1,33 @@
 import { test, expect } from './fixtures'
-import { getPublicKey, nip19 } from 'nostr-tools'
+import { finalizeEvent, getPublicKey, nip19 } from 'nostr-tools'
 import type { Locator, Page } from '@playwright/test'
-const owner=getPublicKey(new Uint8Array(32).fill(21)), peer='c'.repeat(64)
+import { WebSocket } from 'ws'
+const ownerSecret = new Uint8Array(32).fill(21)
+const owner = getPublicKey(ownerSecret), peer = 'c'.repeat(64)
 
-async function openEqualNames(page: Page) {
+async function publishProfile(url: string, event: ReturnType<typeof finalizeEvent>) {
+  await new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(url)
+    const timer = setTimeout(() => { socket.close(); reject(new Error('Profile publish timed out')) }, 5000)
+    socket.on('error', reject)
+    socket.on('open', () => socket.send(JSON.stringify(['EVENT', event])))
+    socket.on('message', data => {
+      const message = JSON.parse(String(data))
+      if (message[0] === 'OK' && message[1] === event.id) { clearTimeout(timer); socket.close(); resolve() }
+    })
+  })
+}
+
+async function openEqualNames(page: Page, testRelayUrl: string) {
+  await publishProfile(testRelayUrl, finalizeEvent({
+    kind: 0,
+    created_at: Math.floor(Date.now() / 1000) - 60,
+    tags: [],
+    content: JSON.stringify({ name: 'Alex' }),
+  }, ownerSecret))
   await page.addInitScript(({owner,peer})=>{
     localStorage.setItem('iris-chat-identity','15'.repeat(32))
-    for (const person of [owner,peer]) localStorage.setItem(`iris-contact-memory:v1:${owner}:${person}`,JSON.stringify({first_seen_name:'Alex',accepted_name:'Alex'}))
+    localStorage.setItem(`iris-contact-memory:v1:${owner}:${peer}`,JSON.stringify({first_seen_name:'Alex',accepted_name:'Alex'}))
   },{owner,peer})
   await page.goto('/')
   await page.getByRole('button',{name:'New Chat',exact:true}).click()
@@ -33,8 +54,8 @@ async function sentIdentities(page:Page,expected:string[]) {
   await expect(links).toHaveCount(expected.length)
   for(let i=0;i<expected.length;i++) await expect(links.nth(i)).toHaveAttribute('href',`#profile-${expected[i]}`)
 }
-for(const removed of [0,1]) test(`deleting equal-name mention ${removed+1} preserves the other person's identity`,async({page})=>{
-  const input=await openEqualNames(page)
+for(const removed of [0,1]) test(`deleting equal-name mention ${removed+1} preserves the other person's identity`,async({page,testRelayUrl})=>{
+  const input=await openEqualNames(page,testRelayUrl)
   await insertBoth(page,input)
   await input.evaluate((element,start)=>element.setSelectionRange(start,start+6),removed*6)
   await input.press('Backspace')
@@ -42,8 +63,8 @@ for(const removed of [0,1]) test(`deleting equal-name mention ${removed+1} prese
   await input.press('Enter')
   await sentIdentities(page,[removed===0?owner:peer])
 })
-test('completion insertion undo and redo restore its original identity',async({page})=>{
-  const input=await openEqualNames(page)
+test('completion insertion undo and redo restore its original identity',async({page,testRelayUrl})=>{
+  const input=await openEqualNames(page,testRelayUrl)
   await insert(page,input,1)
   await input.press('ControlOrMeta+z')
   await expect(input).toHaveValue('@')
@@ -53,8 +74,8 @@ test('completion insertion undo and redo restore its original identity',async({p
   await input.press('Enter')
   await sentIdentities(page,[owner])
 })
-test('undoing an edit inside one equal-name token restores its exact identity',async({page})=>{
-  const input=await openEqualNames(page)
+test('undoing an edit inside one equal-name token restores its exact identity',async({page,testRelayUrl})=>{
+  const input=await openEqualNames(page,testRelayUrl)
   await insertBoth(page,input)
   await input.evaluate(element=>element.setSelectionRange(10,11))
   await input.pressSequentially('c')
@@ -67,8 +88,8 @@ test('undoing an edit inside one equal-name token restores its exact identity',a
   await input.press('Enter')
   await sentIdentities(page,[peer,owner])
 })
-test('an edit inside a mention leaves only that token plain, and immediate Enter selects before sending',async({page})=>{
-  const input=await openEqualNames(page)
+test('an edit inside a mention leaves only that token plain, and immediate Enter selects before sending',async({page,testRelayUrl})=>{
+  const input=await openEqualNames(page,testRelayUrl)
   await insertBoth(page,input)
   await input.evaluate(element=>element.setSelectionRange(10,11))
   await input.pressSequentially('c');await input.press('Enter')
@@ -80,8 +101,8 @@ test('an edit inside a mention leaves only that token plain, and immediate Enter
   await sentIdentities(page,[peer])
 })
 
-test('browser undo commands preserve identity metadata as well as keyboard shortcuts',async({page})=>{
-  const input=await openEqualNames(page)
+test('browser undo commands preserve identity metadata as well as keyboard shortcuts',async({page,testRelayUrl})=>{
+  const input=await openEqualNames(page,testRelayUrl)
   await insert(page,input,1)
   await input.evaluate(()=>document.execCommand('undo'))
   await expect(input).toHaveValue('@')
@@ -92,8 +113,8 @@ test('browser undo commands preserve identity metadata as well as keyboard short
   await input.evaluate(()=>document.execCommand('undo'))
   await expect(input).toHaveValue('')
 })
-test('composition and paste transactions restore exact metadata on undo',async({page})=>{
-  const input=await openEqualNames(page)
+test('composition and paste transactions restore exact metadata on undo',async({page,testRelayUrl})=>{
+  const input=await openEqualNames(page,testRelayUrl)
   await insertBoth(page,input)
   // Exercise browser event transactions without touching the user's OS clipboard/IME.
   await input.evaluate(element=>{
