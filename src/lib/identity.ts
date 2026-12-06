@@ -1,7 +1,14 @@
 import { buildProfileDraft } from '@iris/profile-events'
 import { signedProfileHeads } from './deviceSyncRecordStore'
 import { verifiedProfileEvent } from './deviceSyncRecords'
-import NostrClient, { AppEvent, SecretKeySigner, ExtensionSigner } from './nostrClient'
+import NostrClient, { AppEvent, SecretKeySigner, ExtensionSigner, SharedLoginSigner } from './nostrClient'
+import {
+  getSharedLoginClient,
+  initSharedLoginFlag,
+  isSharedLoginEnabled,
+  readSharedLoginSelection,
+  writeSharedLoginSelection,
+} from './sharedLogin'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { writable, derived, get } from 'svelte/store'
 import {
@@ -28,15 +35,17 @@ export function hexToBytes(hex: string): Uint8Array {
 
 export interface Identity {
   pubkey: string
-  signer?: SecretKeySigner | ExtensionSigner
+  signer?: SecretKeySigner | ExtensionSigner | SharedLoginSigner
   displayName: string | null
   isNip07: boolean
+  isSharedLogin?: boolean
   isLinkedDevice?: boolean
   freshlyGenerated?: boolean
 }
 
 const IDENTITY_STORAGE_KEY = 'iris-chat-identity'
 const LINKED_IDENTITY_PREFIX = 'link:'
+const SHARED_IDENTITY_PREFIX = 'shared:'
 
 export const identity = writable<Identity | null>(null)
 
@@ -113,6 +122,14 @@ export function saveLinkedIdentity(ownerPubkey: string): void {
   }
 }
 
+export function saveSharedIdentity(ownerPubkey: string): void {
+  try {
+    localStorage.setItem(IDENTITY_STORAGE_KEY, `${SHARED_IDENTITY_PREFIX}${ownerPubkey.toLowerCase()}`)
+  } catch {
+    console.warn('Failed to save shared identity to localStorage')
+  }
+}
+
 export function clearStoredIdentity(): void {
   try {
     localStorage.removeItem(IDENTITY_STORAGE_KEY)
@@ -150,6 +167,57 @@ export async function loginWithPrivkey(privkeyHex: string, displayName: string |
   }
 
   saveIdentity(privkeyHex)
+  if (isSharedLoginEnabled()) {
+    writeSharedLoginSelection({ kind: 'local', pubkey: user.pubkey })
+  }
+}
+
+export async function loginWithSharedAccount(
+  pubkey: string,
+  displayName: string | null = null,
+  freshlyGenerated = false,
+): Promise<void> {
+  const normalizedPubkey = pubkey.trim().toLowerCase()
+  const sharedClient = getSharedLoginClient()
+  const verifiedPubkey = await sharedClient.getPublicKey(normalizedPubkey)
+  const signer = new SharedLoginSigner(verifiedPubkey, sharedClient.createEventSigner(verifiedPubkey))
+
+  client.runtime.setAccount(verifiedPubkey)
+  client.signer = signer
+
+  identity.set({
+    pubkey: verifiedPubkey,
+    signer,
+    displayName,
+    isNip07: false,
+    isSharedLogin: true,
+    isLinkedDevice: false,
+    freshlyGenerated,
+  })
+
+  if (freshlyGenerated && displayName) {
+    saveLocalProfile(verifiedPubkey, displayName)
+    const event = new AppEvent(client, buildProfileDraft(null, { name: displayName, display_name: displayName }))
+    void event.sign(signer).then(async () => {
+      if (get(identity)?.pubkey !== verifiedPubkey) return
+      await event.publish()
+      await observeSignedProfile(event.rawEvent())
+    }).catch(err => console.error('[identity] failed to publish new profile:', err))
+  }
+
+  saveSharedIdentity(verifiedPubkey)
+  writeSharedLoginSelection({
+    kind: 'shared',
+    pubkey: verifiedPubkey,
+    ...(displayName ? { name: displayName } : {}),
+  })
+}
+
+export async function createSharedIdentity(displayName: string | null = null): Promise<void> {
+  const sharedClient = getSharedLoginClient()
+  const trimmed = displayName?.trim() || undefined
+  const account = await sharedClient.createAccount({ name: trimmed })
+  await loginWithSharedAccount(account.pubkey, trimmed ?? account.name ?? null, true)
 }
 
 export async function loginWithNip07(displayName: string | null = null): Promise<void> {
@@ -179,6 +247,9 @@ export async function loginWithNip07(displayName: string | null = null): Promise
 
   // Save marker to remember NIP-07 login
   saveIdentity('nip07')
+  if (isSharedLoginEnabled()) {
+    writeSharedLoginSelection({ kind: 'local', pubkey: user.pubkey })
+  }
 }
 
 export async function loginLinkedDevice(
@@ -193,13 +264,18 @@ export async function loginLinkedDevice(
     signer: undefined,
     displayName,
     isNip07: false,
+    isSharedLogin: false,
     isLinkedDevice: true,
   })
 
   saveLinkedIdentity(ownerPubkey)
+  if (isSharedLoginEnabled()) {
+    writeSharedLoginSelection({ kind: 'local', pubkey: ownerPubkey })
+  }
 }
 
 export async function autoLogin(displayName: string | null = null): Promise<boolean> {
+  initSharedLoginFlag()
   // Check for stored identity (user's own identity, NOT from URL hash)
   // URL hash contains meeting nsec, not user identity
   const storedValue = loadStoredIdentity()
@@ -208,6 +284,19 @@ export async function autoLogin(displayName: string | null = null): Promise<bool
     if (!displayName) {
       const localProfile = getLocalProfile()
       displayName = localProfile?.display_name || localProfile?.name || null
+    }
+
+    if (storedValue.startsWith(SHARED_IDENTITY_PREFIX)) {
+      const ownerPubkey = storedValue.slice(SHARED_IDENTITY_PREFIX.length)
+      if (ownerPubkey && ownerPubkey.length === 64 && isSharedLoginEnabled()) {
+        try {
+          await loginWithSharedAccount(ownerPubkey, displayName)
+          return true
+        } catch {
+          return false
+        }
+      }
+      return false
     }
 
     if (storedValue.startsWith(LINKED_IDENTITY_PREFIX)) {
@@ -241,6 +330,25 @@ export async function autoLogin(displayName: string | null = null): Promise<bool
     }
   }
 
+  if (isSharedLoginEnabled()) {
+    const selection = readSharedLoginSelection()
+    if (selection?.kind !== 'signed_out') {
+      try {
+        const accounts = await getSharedLoginClient().listAccounts({ timeoutMs: 3_500 })
+        const preferred = selection?.kind === 'shared'
+          ? accounts.find(account => account.pubkey === selection.pubkey)
+          : undefined
+        const target = preferred ?? accounts.at(-1)
+        if (target) {
+          await loginWithSharedAccount(target.pubkey, target.name ?? displayName, false)
+          return true
+        }
+      } catch {
+        // Bridge blocked, offline, or slow: show normal LoginView.
+      }
+    }
+  }
+
   return false
 }
 
@@ -250,6 +358,9 @@ export function logout(): void {
   identity.set(null)
   clearStoredIdentity()
   clearLocalProfile()
+  if (isSharedLoginEnabled()) {
+    writeSharedLoginSelection({ kind: 'signed_out' })
+  }
 }
 
 type ProfileEdit = { name?: string; picture?: string; baseProfile?: Profile }
@@ -332,6 +443,9 @@ async function saveProfileEdit(input: ProfileEdit, currentIdentity: Identity | n
   if (!updatedProfile) throw new Error('Could not save your signed profile on this device.')
   identity.update(value => value?.pubkey === pubkey
     ? { ...value, displayName: updatedProfile.display_name || updatedProfile.name || null } : value)
+  if (get(identity)?.isSharedLogin && name && isSharedLoginEnabled()) {
+    void getSharedLoginClient().updateAccountMetadata(pubkey, { name }).catch(() => undefined)
+  }
 
   return updatedProfile
 }
@@ -341,6 +455,7 @@ export function hasNip07(): boolean {
 }
 
 export function hasNip44Support(): boolean {
+  if (get(identity)?.isSharedLogin) return true
   return (
     typeof window !== 'undefined' &&
     typeof window.nostr?.nip44?.encrypt === 'function' &&
@@ -348,10 +463,10 @@ export function hasNip44Support(): boolean {
   )
 }
 
-// Get the private key hex from current identity (only works for non-NIP07)
+// Get the private key hex from current identity (only works for non-NIP07/non-shared local key)
 export function getPrivkeyHex(): string | null {
   const currentIdentity = get(identity)
-  if (!currentIdentity || currentIdentity.isNip07 || !currentIdentity.signer) return null
+  if (!currentIdentity || currentIdentity.isNip07 || currentIdentity.isSharedLogin || !currentIdentity.signer) return null
 
   const signer = currentIdentity.signer as SecretKeySigner
   return signer.privateKey || null

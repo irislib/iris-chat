@@ -18,7 +18,8 @@ import { AttachmentStore } from './attachmentStore'
 import { AttachmentReplication } from './attachmentReplication'
 import type { FipsDatagramEndpoint } from '@fips/tcp'
 import { createAttachmentTransport, type AttachmentProviders } from './attachmentTransport'
-import { getPubkey, getPrivkeyBytes, isNip07Login, isLinkedDeviceLogin } from './identity'
+import { get } from 'svelte/store'
+import { identity, getPubkey, getPrivkeyBytes, isNip07Login, isLinkedDeviceLogin } from './identity'
 import { finalizeEvent } from 'nostr-tools'
 
 // Default Blossom servers
@@ -149,6 +150,12 @@ export function createSigner(): BlossomSigner {
         pubkey: getPubkey()!,
       }
       return finalizeEvent(fullEvent, privkeyBytes)
+    }
+
+    const currentIdentity = get(identity)
+    if (currentIdentity?.isSharedLogin && currentIdentity.signer) {
+      const signed = await currentIdentity.signer.signEvent(event)
+      return signed as ReturnType<typeof finalizeEvent>
     }
 
     if (isNip07Login() && window.nostr?.signEvent) {

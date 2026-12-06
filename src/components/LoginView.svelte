@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { nip19 } from 'nostr-tools'
-  import { bytesToHex, hasNip07, loginWithNip07, loginWithPrivkey, generateNewIdentity } from '../lib/identity'
+  import { bytesToHex, createSharedIdentity, hasNip07, loginWithNip07, loginWithPrivkey, loginWithSharedAccount, generateNewIdentity } from '../lib/identity'
+  import { getSharedLoginClient, isSharedLoginEnabled, isSharedLoginUnavailableError, type SharedLoginAccount } from '../lib/sharedLogin'
   import { isLinkInvite, parseInviteFromHash } from '../lib/chat'
   import { getErrorMessage } from '../lib/utils'
   import SignerLogin from './SignerLogin.svelte'
@@ -20,6 +21,7 @@
   let inputEl = $state<HTMLInputElement | null>(null)
   let secretKey = $state('')
   let secretInputEl = $state<HTMLInputElement | null>(null)
+  let sharedAccounts = $state<SharedLoginAccount[]>([])
 
   const supportsNip07 = hasNip07()
   const inviteFromUrl = parseInviteFromHash()
@@ -37,7 +39,14 @@
     }
   }
 
-  onMount(() => { void focusName() })
+  onMount(() => {
+    void focusName()
+    if (isSharedLoginEnabled()) {
+      void getSharedLoginClient().listAccounts({ timeoutMs: 3_500 })
+        .then(accounts => { sharedAccounts = accounts })
+        .catch(() => {})
+    }
+  })
 
   async function showSecretKeyLogin() {
     error = ''
@@ -81,10 +90,33 @@
     }
   }
 
+  async function handleSharedAccountLogin(account: SharedLoginAccount) {
+    if (loading) return
+    loading = true
+    error = ''
+    try {
+      await loginWithSharedAccount(account.pubkey, account.name || null, false)
+      onlogin()
+    } catch (e) {
+      error = getErrorMessage(e, 'Failed to sign in with Iris Login')
+    } finally {
+      loading = false
+    }
+  }
+
   async function handleGenerateIdentity() {
     loading = true
     error = ''
     try {
+      if (isSharedLoginEnabled()) {
+        try {
+          await createSharedIdentity(displayName || null)
+          onlogin()
+          return
+        } catch (e) {
+          if (!isSharedLoginUnavailableError(e)) throw e
+        }
+      }
       const { privkey } = generateNewIdentity()
       await loginWithPrivkey(privkey, displayName || null, true)
       onlogin()
@@ -172,6 +204,15 @@
       {/if}
 
       <div class="space-y-3 pt-2">
+        {#each sharedAccounts as account (account.pubkey)}
+          <button
+            class="btn-secondary w-full flex items-center justify-center gap-2"
+            onclick={() => handleSharedAccountLogin(account)}
+            disabled={loading}
+          >
+            Continue as {account.name || `${account.npub.slice(0, 12)}…`}
+          </button>
+        {/each}
         <button
           class="btn-primary w-full flex items-center justify-center"
           onclick={handleGenerateIdentity}

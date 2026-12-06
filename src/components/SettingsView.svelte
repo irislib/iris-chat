@@ -5,6 +5,7 @@
   import { getNotificationSupportError, requestNotificationPermission } from '../lib/notificationPermission'
   import { subscribeToDMNotifications, unsubscribeFromDMNotifications, NotificationService, type NotificationSubscription } from '../lib/notifications'
   import { identity, getPrivkeyHex, updateOwnProfile } from '../lib/identity'
+  import { getSharedLoginBackupUrl } from '../lib/sharedLogin'
   import { nip19 } from 'nostr-tools'
   import { minidenticon } from 'minidenticons'
   import Avatar from './Avatar.svelte'
@@ -357,7 +358,7 @@
   const npub = $derived($identity?.pubkey ? nip19.npubEncode($identity.pubkey) : null)
   const isLinkedDevice = $derived($identity?.isLinkedDevice ?? false)
 
-  const hasLocalKey = $derived(Boolean($identity && !$identity.isNip07 && !$identity.isLinkedDevice && getPrivkeyHex()))
+  const hasLocalKey = $derived(Boolean($identity && !$identity.isNip07 && !$identity.isSharedLogin && !$identity.isLinkedDevice && getPrivkeyHex()))
 
   function localSecretKey(): string | null {
     if (!hasLocalKey) return null
@@ -747,7 +748,7 @@
                 <Name pubkey={$identity.pubkey} />
               </h2>
               <p class="text-sm text-gray-400">
-                {$identity.isLinkedDevice ? 'Signed in on a linked device' : $identity.isNip07 ? 'Signed in with an extension' : 'Signed in with a secret key'}
+                {$identity.isLinkedDevice ? 'Signed in on a linked device' : $identity.isSharedLogin ? 'Signed in with Iris Login' : $identity.isNip07 ? 'Signed in with an extension' : 'Signed in with a secret key'}
               </p>
             </div>
           </div>
@@ -808,6 +809,18 @@
               <p class="text-xs text-red-400 mt-2">
                 Never share your secret key. Anyone with it can sign as you.
               </p>
+            </div>
+          {:else if $identity.isSharedLogin && npub}
+            <div class="mt-4 pt-4 border-t border-surface-lighter">
+              <span class="text-sm text-gray-400 block mb-2">Secret Key Backup</span>
+              <a
+                href={getSharedLoginBackupUrl(npub)}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-secondary w-full inline-flex items-center justify-center"
+              >
+                Back up on login.iris.to
+              </a>
             </div>
           {/if}
 
