@@ -7,6 +7,12 @@ import { relayStore } from './relayStore'
 import { RemoteSigner, type RemoteSignerOptions } from './remoteSigner'
 import { authorizeSignerDevice } from './signerAuthorization'
 import { SIGNER_PROOF_KEY } from './signerAuthorizationStorage'
+import {
+  isSharedLoginEnabled,
+  SHARED_LOGIN_REMOTE_SIGNER_PERMISSIONS,
+  sharedLogin,
+  type SharedLoginRemoteSignerSession,
+} from './sharedLogin'
 
 const DEVICE_PREFIX = 'v1/device-manager'
 
@@ -14,8 +20,14 @@ export async function loginWithRemoteSigner(options: Omit<RemoteSignerOptions, '
   if (get(identity)) throw new Error('Already signed in.')
   const relays = [...relayStore.getState().relays]
   const runtime = get(nostrClient).runtime
-  const signer = new RemoteSigner({ ...options, relays, runtime })
+  const signer = new RemoteSigner({
+    ...options,
+    ...(options.bunkerLink && isSharedLoginEnabled() ? { permissions: SHARED_LOGIN_REMOTE_SIGNER_PERMISSIONS } : {}),
+    relays,
+    runtime,
+  })
   let deviceSecret: Uint8Array | undefined
+  let remoteSignerSession: SharedLoginRemoteSignerSession | null = null
   try {
     const owner = await signer.connect()
     let info: { v: 1; linkId: string; approver: string; device: string; linkAt: number } | undefined
@@ -33,6 +45,11 @@ export async function loginWithRemoteSigner(options: Omit<RemoteSignerOptions, '
         signer.ensureActive()
         if (get(identity)) throw new Error('Already signed in.')
         options.onCommitting?.()
+        // Share reusable NIP-46 bunker/nostrconnect sessions with login.iris.to before closing;
+        // peer Iris Chat device-link approvals (info defined) are ephemeral one-shot links.
+        if (!info && isSharedLoginEnabled()) {
+          remoteSignerSession = signer.exportRemoteSignerSession(owner)
+        }
         signer.close()
       },
     })
@@ -52,6 +69,9 @@ export async function loginWithRemoteSigner(options: Omit<RemoteSignerOptions, '
       }] })
       await db.sessionManager.delete(`${DEVICE_PREFIX}/invite`)
     })
+    if (remoteSignerSession && isSharedLoginEnabled()) {
+      await sharedLogin.importRemoteSigner(remoteSignerSession, { timeoutMs: 3_500 }).catch(() => null)
+    }
     await loginLinkedDevice(owner)
   } finally {
     deviceSecret?.fill(0)

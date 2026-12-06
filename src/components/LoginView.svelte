@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { nip19 } from 'nostr-tools'
   import { bytesToHex, createSharedIdentity, hasNip07, loginWithNip07, loginWithPrivkey, loginWithSharedAccount, generateNewIdentity } from '../lib/identity'
-  import { getSharedLoginClient, isSharedLoginEnabled, isSharedLoginUnavailableError, type SharedLoginAccount } from '../lib/sharedLogin'
+  import { isSharedLoginEnabled, sharedLogin, type SharedLoginAccount } from '../lib/sharedLogin'
   import { isLinkInvite, parseInviteFromHash } from '../lib/chat'
   import { getErrorMessage } from '../lib/utils'
   import SignerLogin from './SignerLogin.svelte'
@@ -42,8 +42,8 @@
   onMount(() => {
     void focusName()
     if (isSharedLoginEnabled()) {
-      void getSharedLoginClient().listAccounts({ timeoutMs: 3_500 })
-        .then(accounts => { sharedAccounts = accounts })
+      void sharedLogin.getSession({ timeoutMs: 3_500 })
+        .then(session => { sharedAccounts = session.accounts })
         .catch(() => {})
     }
   })
@@ -108,17 +108,12 @@
     loading = true
     error = ''
     try {
-      if (isSharedLoginEnabled()) {
-        try {
-          await createSharedIdentity(displayName || null)
-          onlogin()
-          return
-        } catch (e) {
-          if (!isSharedLoginUnavailableError(e)) throw e
-        }
+      if (isSharedLoginEnabled() && await createSharedIdentity(displayName || null)) {
+        onlogin()
+        return
       }
       const { privkey } = generateNewIdentity()
-      await loginWithPrivkey(privkey, displayName || null, true)
+      await loginWithPrivkey(privkey, displayName || null, true, { localOnly: true })
       onlogin()
     } catch (e) {
       error = getErrorMessage(e, 'Failed to generate identity')

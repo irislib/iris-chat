@@ -58,6 +58,7 @@ export interface RemoteSignerOptions {
   relays: string[]
   runtime: SignerRuntime
   bunkerLink?: string
+  permissions?: string
   signal: AbortSignal
   onConnectionLink?: (link: string) => void
   onAuthUrl?: (url: string) => void
@@ -114,7 +115,8 @@ export class RemoteSigner {
     await this.listen(bunker?.relays ?? signerRelayUrls(this.options.relays))
     if (bunker) {
       this.startApprovalTimer()
-      const result = await this.request('connect', [bunker.pubkey, bunker.secret, 'sign_event:37368', JSON.stringify({ name: 'Iris Chat', url: 'https://chat.iris.to' })])
+      const perms = this.options.permissions ?? 'sign_event:37368'
+      const result = await this.request('connect', [bunker.pubkey, bunker.secret, perms, JSON.stringify({ name: 'Iris Chat', url: 'https://chat.iris.to' })])
       if (result !== 'ack' && (!bunker.secret || result !== bunker.secret)) throw new Error('Invalid signer confirmation.')
     } else {
       const connected = new Promise<string>((resolve, reject) => { this.waitingConnection = { resolve, reject } })
@@ -165,6 +167,21 @@ export class RemoteSigner {
   }
 
   get transportPubkey(): string { return this.publicKey }
+
+  exportRemoteSignerSession(ownerPubkey: string): { pubkey: string; connection: string; clientKey: string } | null {
+    const normalizedOwner = ownerPubkey.trim().toLowerCase()
+    if (this.closed || !HEX_KEY.test(normalizedOwner) || !HEX_KEY.test(this.remoteKey) || !this.relays.length) {
+      return null
+    }
+    const url = new URL(`bunker://${this.remoteKey}`)
+    for (const relay of this.relays) url.searchParams.append('relay', relay)
+    const clientKey = Array.from(this.key, byte => byte.toString(16).padStart(2, '0')).join('')
+    return {
+      pubkey: normalizedOwner,
+      connection: url.toString(),
+      clientKey,
+    }
+  }
 
   private request(method: string, params: string[], timeoutMs = 90_000): Promise<string> {
     this.check()
