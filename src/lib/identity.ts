@@ -494,6 +494,12 @@ export function isLinkedDeviceLogin(): boolean {
   return currentIdentity?.isLinkedDevice ?? false
 }
 
+export function getSharedLoginSigner(): SharedLoginSigner | null {
+  const currentIdentity = get(identity)
+  if (!currentIdentity?.isSharedLogin || !currentIdentity.signer) return null
+  return currentIdentity.signer as SharedLoginSigner
+}
+
 // Window.nostr type is provided by nostr-tools/nip07
 // We just need to declare it exists on window for TypeScript
 declare const window: Window & { nostr?: import('nostr-tools/nip07').WindowNostr }

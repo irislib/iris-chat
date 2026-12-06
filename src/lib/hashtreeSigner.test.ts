@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools'
-vi.mock('./identity', () => ({ getPubkey: vi.fn(), getPrivkeyBytes: vi.fn(), isNip07Login: () => false, isLinkedDeviceLogin: vi.fn() }))
+vi.mock('./identity', () => ({ getPubkey: vi.fn(), getPrivkeyBytes: vi.fn(), getSharedLoginSigner: () => null, isNip07Login: () => false, isLinkedDeviceLogin: vi.fn() }))
 vi.mock('./privateChats', () => ({ getDelegateManager: vi.fn() }))
 import { getPubkey, getPrivkeyBytes, isLinkedDeviceLogin } from './identity'
 import { getDelegateManager } from './privateChats'
