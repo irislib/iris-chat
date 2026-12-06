@@ -796,12 +796,12 @@ export function parseInviteFromHash(): ChatInvite | null {
 // Parse invite from a pasted URL
 export function parseInviteFromUrl(url: string): ChatInvite | null {
   try {
-    const trimmed = url.trim()
+    const trimmed = url.trim().replace(/^@(?=(?:npub|nprofile)1)/i, '')
     if (trimmed.startsWith('npub') || trimmed.startsWith('nprofile') || trimmed.startsWith('nhash1')) {
       return parseInviteHash(`#${trimmed}`)
     }
-    if (trimmed.startsWith('nostr:')) {
-      const raw = trimmed.replace('nostr:', '')
+    if (/^nostr:/i.test(trimmed)) {
+      const raw = trimmed.replace(/^nostr:@?/i, '')
       return parseInviteHash(`#${raw}`)
     }
     const parsed = new URL(url)

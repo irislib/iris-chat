@@ -10,7 +10,7 @@ export function mergePeopleProfiles(...sources: Map<string, Profile>[]): Map<str
 }
 
 export function peopleSearchKey(query: string): string | null {
-  const value = query.trim().replace(/^nostr:/i, '')
+  const value = query.trim().replace(/^(?:nostr:@?|@(?=(?:npub|nprofile)1))/i, '')
   if (/^[0-9a-f]{64}$/i.test(value)) return value.toLowerCase()
   try {
     const decoded = nip19.decode(value)

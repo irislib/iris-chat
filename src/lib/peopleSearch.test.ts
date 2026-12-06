@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { nip19 } from 'nostr-tools'
 import { describe, expect, it } from 'vitest'
 import { mergePeopleProfiles, peopleSearchScore, peopleSearchKey } from './peopleSearch'
 
@@ -20,7 +21,11 @@ describe('people search ranking', () => {
     expect(peopleSearchScore(profile, 'Alice missing', signals)).toBe(-Infinity)
   })
   it('normalizes deliberately pasted IDs separately from name discovery', () => {
+    const npub = nip19.npubEncode(profile.pubkey)
+    const nprofile = nip19.nprofileEncode({ pubkey: profile.pubkey })
     expect(peopleSearchKey('nostr:' + 'A'.repeat(64))).toBe('a'.repeat(64))
+    expect(peopleSearchKey(`@${npub}`)).toBe(profile.pubkey)
+    expect(peopleSearchKey(`@${nprofile}`)).toBe(profile.pubkey)
     expect(peopleSearchKey('Alice')).toBe(null)
   })
   it('does not resurrect an old matching name from a cached index result', () => {
