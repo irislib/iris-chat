@@ -14,8 +14,8 @@ const releases = {
     "integrity": "sha512-B6groCtJFzoSCQ66ovQhDkAHcSWtN/JBNyojYmxUOGm6wgi3p1oLZ5btbGby/qzMsBFLOh9uIJ4kJBVVuxHKeQ=="
   },
   "@iris/svelte-ui": {
-    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.20/iris-svelte-ui-0.1.8.tgz",
-    "integrity": "sha512-ZdGmYN2ibXpbeyJggEhIYw5PWpGmcvPYOplqKBlkLD7LNcdflncB9sAQl+SMtYbjCpH2DQGtl9ni4NfgZT3bBg=="
+    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.29/iris-svelte-ui-0.1.9.tgz",
+    "integrity": "sha512-ZU0l/W71JMhtSN51w1Yx58MPxGQoQi2Jwj+nr++cgUvHmCG8jq8aiKX34evsZO1tKSyPZ9bmgqb3t2e/IR1kGA=="
   },
   "nostr-pubsub-reconcile": {
     "url": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-reconcile-ts-v0.1.3/nostr-pubsub-reconcile-0.1.3.tgz",
@@ -26,8 +26,8 @@ const releases = {
     "integrity": "sha512-FNDz6KvHBYIQQrMW02Pyw/1gYFrijX8lnpITCdA+X+A/nRMjUUilzWTAsD1IeRTDbeBEJ4rxQ284bIpPXzR9kw=="
   },
   "@iris/identity": {
-    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.25/iris-identity-0.5.3.tgz",
-    "integrity": "sha512-Ob6gFgfy2wqt5AweKqJq4ut+M5LiUQjnup7fLkZ5NegFStRBXkvkglcJAN6WT3wG28wGVc/aIX2+rOCU54YyKw=="
+    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.29/iris-identity-0.5.4.tgz",
+    "integrity": "sha512-bmNQVR9SkTgGYKyvYBVzq6I/kyEUacj84gSLPMBdsoKv23eQBQn6d1iqcn14+BmEp+uGHRpqfB9e0f8x7bjorQ=="
   }
 }
 
