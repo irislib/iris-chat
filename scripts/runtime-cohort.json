@@ -106,10 +106,10 @@
       "integrity": "sha512-UZy48N4j7GZVYkdwH0frLXgLiOIfB7XsUSo67ef6NdHrb3vjgNFF7vIRUH5nthEPHwn6WH1TiCiEYTofFndnlQ=="
     },
     "nostr-pubsub": {
-      "version": "0.5.52",
-      "url": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-ts-v0.5.52/nostr-pubsub-0.5.52.tgz",
-      "sha256": "262d6725fcde99a1fd8139659e54443e101aff55062fcf3a54ba519ffa70f5c6",
-      "integrity": "sha512-qwGxw9bL5W/5ialE9owQuBQoKytdluwMKoIbWXTjaxXBXLKn4xPMNJpzI1NgiEEJM2pb/e66XjAJlvGqev60cQ=="
+      "version": "0.5.53",
+      "url": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-ts-v0.5.53/nostr-pubsub-0.5.53.tgz",
+      "sha256": "c993e57e1463df4d665ea9c87655efdfa7edcfd44bca04a320297c9b2b737060",
+      "integrity": "sha512-coenCG4rJtwZXc7nODi30yxB/Xz3Phr/kheO6Z/PBAuXFuES/qitjwfvaJYRRjyExSL+fWUjf4S+Eo6IrCs2BA=="
     },
     "nostr-social-graph": {
       "version": "4.2.10",
