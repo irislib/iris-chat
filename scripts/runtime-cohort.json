@@ -112,10 +112,10 @@
       "integrity": "sha512-coenCG4rJtwZXc7nODi30yxB/Xz3Phr/kheO6Z/PBAuXFuES/qitjwfvaJYRRjyExSL+fWUjf4S+Eo6IrCs2BA=="
     },
     "nostr-social-graph": {
-      "version": "4.3.1",
-      "url": "https://github.com/mmalmi/nostr-social-graph/releases/download/v4.3.1/nostr-social-graph-4.3.1.tgz",
-      "sha256": "d7ce011c6a681ce5bc239de35de4de1c63344ededeef607c40d51fe029d50f22",
-      "integrity": "sha512-mWFoEL2oToiWPIrm708y/sxlVlJweWPo2f8HRQ2GWa6lsjQTtPvWRc3rkGq8J/hpJbZdBZhqCDXcLTKwtfVtwA=="
+      "version": "4.4.0",
+      "url": "https://github.com/mmalmi/nostr-social-graph/releases/download/v4.4.0/nostr-social-graph-4.4.0.tgz",
+      "sha256": "c3d5c37c1c57cbf954f14c7cb98d2a3b5e395bb5edf3e7c5251541ab765b8615",
+      "integrity": "sha512-4Z1SxNx4oD4yWIaJbWksdgPixjNDj8keQlbi5UdsnHR9sT71EWpJtaLh2BTkng1WvemSU846WjZHzSB4X6xqgw=="
     },
     "@fips/tcp": {
       "version": "0.2.9",
