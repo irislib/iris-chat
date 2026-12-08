@@ -20,7 +20,7 @@ try {
       await page.goto(url + '/codec-test')
       await page.evaluate(async () => {
         const { BrowserCallMedia } = await import('/src/lib/callMedia.ts')
-        const { CallMediaReceiver, encodeCallMedia } = await import('@iris/calls/protocolV3')
+        const { CallMediaReceiver, encodeCallMedia } = await import('/node_modules/@iris/calls/dist/protocolV3.js')
         const id = '12'.repeat(16), receivers = [new CallMediaReceiver(), new CallMediaReceiver()]
         const peers = [], stats = [], sources = [], errors = [], captured = [], keyframes = [], audioContexts = []
         let maxAudioDelayMs = 0
