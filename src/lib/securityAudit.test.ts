@@ -162,10 +162,15 @@ describe('security audit regressions', () => {
     // Replay of seq 10 is rejected after commit.
     expect(receiver.receive(realPkt, 120)).toBeNull()
 
-    // Uncommitted forged frame behind committed seq is caught with exact ingress peer.
+    // Uncommitted forged frame injected inside a committed batch span is caught with exact ingress peer.
     const verifier = new OriginCommitVerifier(roomTag)
     verifier.registerSender(aliceTag, alice.xOnlyPubkey)
     const signer = new OriginCommitSigner(alice, roomTag, aliceTag)
+
+    const realHdr0 = { ...header, seq: 10 }
+    const realCt0 = sealCallV4Frame(key, realHdr0, new Uint8Array([1, 2, 3]))
+    signer.record(realHdr0, realCt0)
+    verifier.observeFrame(realHdr0, realCt0, '02' + 'dd'.repeat(32))
 
     const forgedHdr = { ...header, seq: 11 }
     const forgedCt = sealCallV4Frame(key, forgedHdr, new Uint8Array([9, 9, 9]))
@@ -178,6 +183,7 @@ describe('security audit regressions', () => {
 
     const res = verifier.verifyCommit(signer.flush()!)
     expect(res.ok).toBe(false)
+    expect(res.verified).toBe(2)
     expect(res.forged).toBe(1)
     expect(res.forgedPeers).toEqual(['02' + 'ee'.repeat(32)])
   })

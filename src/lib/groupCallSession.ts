@@ -402,7 +402,7 @@ export class GroupCallSession {
       }
     }
 
-    if (options.keyframe || now - this.lastCommitFlushAt >= 300 || this.originSigner.pendingCount >= 24) {
+    if ((trackId !== TRACK_AUDIO && options.keyframe) || now - this.lastCommitFlushAt >= 300 || this.originSigner.pendingCount >= 24) {
       this.flushOriginCommit(now)
     }
     return sent
