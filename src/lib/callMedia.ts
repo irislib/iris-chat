@@ -1,8 +1,8 @@
-import { callEncoding, callVideoFramerate, callVideoSize, type CallQualitySettings } from './callQuality'
-import { CallAdaptation } from './callAdaptation'
-import { callAudioWorklet } from './callAudioWorklet'
-import { CallOpus, isDtxPacket } from './callOpus'
-import type { CallControl, MediaFrame } from './callProtocol'
+import { callEncoding, callVideoFramerate, callVideoSize, type CallQualitySettings } from '@iris/calls/quality'
+import { CallAdaptation } from '@iris/calls/adaptation'
+import { callAudioWorklet } from '@iris/calls/audioWorklet'
+import { CallOpus, isDtxPacket } from '@iris/calls/opus'
+import type { CallControl, MediaFrame } from '@iris/calls/protocolV3'
 import { deviceOptions, type CallDeviceKind, type CallDevicePreferences, type CallDeviceState, type RoutedAudioContext } from './callDevices'
 
 export interface CallMediaStats {
@@ -356,7 +356,7 @@ export class BrowserCallMedia {
       canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height)
       const timestamp = Math.round((now - this.epoch) * 1000)
       const frame = new VideoFrame(canvas, { timestamp })
-      const keyFrame = this.forceKey || now - this.lastKey >= 1000
+      const keyFrame = this.forceKey || now - this.lastKey >= 3000
       if (keyFrame) { this.forceKey = false; this.lastKey = now }
       this.videoEncoder.encode(frame, { keyFrame }); frame.close()
     }, 10)
@@ -496,7 +496,13 @@ export class BrowserCallMedia {
     clearInterval(this.captureTimer); clearInterval(this.videoTimer); clearInterval(this.statsTimer)
     for (const [timer, frame] of this.renderTimers) { clearTimeout(timer); frame.close() }
     this.renderTimers.clear()
-    this.audioNode?.disconnect(); this.audioNode = undefined
+    if (this.audioNode) {
+      this.audioNode.port.onmessage = null
+      this.audioNode.port.postMessage({ stop: true })
+      this.audioNode.port.close?.()
+      this.audioNode.disconnect()
+      this.audioNode = undefined
+    }
     void this.audioContext?.close().catch(() => {}); this.audioContext = undefined
     if (this.videoEncoder && this.videoEncoder.state !== 'closed') this.videoEncoder.close()
     if (this.videoDecoder && this.videoDecoder.state !== 'closed') this.videoDecoder.close()

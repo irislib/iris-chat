@@ -8,8 +8,8 @@ import {
   unwrapSenderKey,
   wrapSenderKey,
   type OriginCommitMessage,
-} from './callCrypto'
-import { CallForwarder, type ForwarderSubscriptionEntry } from './callForwarder'
+} from '@iris/calls/crypto'
+import { CallForwarder, type ForwarderSubscriptionEntry } from '@iris/calls/forwarder'
 import {
   CallV4Receiver,
   FLAG_DISCARDABLE,
@@ -27,7 +27,7 @@ import {
   senderTagFromPeer,
   type CallV4Frame,
   type TrackId,
-} from './callProtocolV4'
+} from '@iris/calls/protocolV4'
 import {
   ReceiverLayerGuard,
   aggregatePublisherDemand,
@@ -38,8 +38,8 @@ import {
   type PeerSubscription,
   type PublisherDemand,
   type ViewportPeer,
-} from './callSubscriptions'
-import { CallTopology, type PeerCapability } from './callTopology'
+} from '@iris/calls/subscriptions'
+import { CallTopology, type PeerCapability } from '@iris/calls/topology'
 import type { CallEndpoint } from './callSession'
 
 export const GROUP_CALL_PORT = 39513

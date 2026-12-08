@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CallAdaptation } from './callAdaptation'
-import { callEncoding, callVideoFramerate, callVideoSize, normalizeCallQuality } from './callQuality'
+import { CallAdaptation } from '@iris/calls/adaptation'
+import { callEncoding, callVideoFramerate, callVideoSize, normalizeCallQuality } from '@iris/calls/quality'
 import { BrowserCallMedia, type CallMediaCallbacks } from './callMedia'
-vi.mock('./callOpus', () => ({ CallOpus: { open: async () => ({ close: vi.fn() }) } }))
+vi.mock('@iris/calls/opus', () => ({ CallOpus: { open: async () => ({ close: vi.fn() }) } }))
 const feedback = (feedback_seq: number, video_seq: number, received_frames: number) => ({ v: 3 as const, type: 'feedback' as const, call_id: 'ab'.repeat(16), feedback_seq, video_seq, received_frames, received_bytes: 10000, interval_ms: 1000 })
 afterEach(() => vi.unstubAllGlobals())
 describe('compressed call media', () => {

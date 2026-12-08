@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { get } from 'svelte/store'
 import { callHistoryFromState, callHistoryLabel } from './callHistory'
 import { CallSession, type CallEndpoint } from './callSession'
-import { CallMediaReceiver, encodeCallControl, encodeCallMedia, parseCallControl } from './callProtocol'
+import { CallMediaReceiver, encodeCallControl, encodeCallMedia, parseCallControl } from '@iris/calls/protocolV3'
 class Endpoint implements CallEndpoint {
   handler?: (ctx: { src: string; payload: Uint8Array }) => void
   other?: Endpoint

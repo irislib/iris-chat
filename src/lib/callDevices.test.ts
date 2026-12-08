@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserCallMedia, type CallMediaCallbacks } from './callMedia'
 import type { CallDeviceState } from './callDevices'
 
-vi.mock('./callOpus', () => ({ CallOpus: { open: async () => ({ close: vi.fn() }) } }))
+vi.mock('@iris/calls/opus', () => ({ CallOpus: { open: async () => ({ close: vi.fn() }) } }))
 class Track {
   enabled = false
   readyState = 'live'

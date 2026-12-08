@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { callAudioWorklet } from './callAudioWorklet'
+import { callAudioWorklet } from '@iris/calls/audioWorklet'
 
 type Message = { pcm?: Float32Array; playout?: number; capturedAt?: number }
 interface Processor {

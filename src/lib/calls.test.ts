@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { get, writable } from 'svelte/store'
 import type { FipsNode } from '@fips/core'
-import { encodeCallControl } from './callProtocol'
+import { encodeCallControl } from '@iris/calls/protocolV3'
 
 const fixture = vi.hoisted(() => ({
   media: [] as Array<{ finish: () => void; fail: (error: Error) => void; stop: ReturnType<typeof vi.fn> }>,

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { CallOpus, isDtxPacket } from './callOpus'
+import { CallOpus, isDtxPacket } from '@iris/calls/opus'
 it('bundled Opus encodes speech-sized packets, decodes audio and conceals a lost packet', async () => {
   const codec = await CallOpus.open()
   let energy = 0

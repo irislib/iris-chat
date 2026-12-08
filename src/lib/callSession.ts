@@ -1,7 +1,7 @@
 import { writable, get } from 'svelte/store'
 import type { CallOutcome } from './callHistory'
 import type { CallSettings } from './callSettings'
-import { CALL_CODEC, CALL_PORT, CallMediaReceiver, encodeCallControl, encodeCallMedia, parseCallControl, type CallControl, type MediaFrame } from './callProtocol'
+import { CALL_CODEC, CALL_PORT, CallMediaReceiver, encodeCallControl, encodeCallMedia, parseCallControl, type CallControl, type MediaFrame } from '@iris/calls/protocolV3'
 import { normalizeDeviceSyncPeer, servicePeer } from './fipsPeers'
 
 export interface CallState {

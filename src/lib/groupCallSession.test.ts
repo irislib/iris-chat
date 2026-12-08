@@ -9,7 +9,7 @@ import {
   isCallV4Packet,
   peekCallV4Header,
   type CallV4Frame,
-} from './callProtocolV4'
+} from '@iris/calls/protocolV4'
 
 class InMemoryFipsBus {
   private handlers = new Map<string, (ctx: { peerId?: string; src: string; payload: Uint8Array }) => void>()
@@ -156,8 +156,8 @@ describe('GroupCallSession pure-P2P metadata privacy, E2EE rekey, and participan
     const realPayload = new Uint8Array([0xf8, 9, 8, 7, 6])
     const fakePayload = new Uint8Array([0xf8, 0, 0, 0, 0])
     const savedKey = (alice as any).keyRing.localMediaKey() as Uint8Array
-    const { sealCallV4Frame } = await import('./callCrypto')
-    const { encodeCallV4, FLAG_ENCRYPTED } = await import('./callProtocolV4')
+    const { sealCallV4Frame } = await import('@iris/calls/crypto')
+    const { encodeCallV4, FLAG_ENCRYPTED } = await import('@iris/calls/protocolV4')
     const fakeHeader = {
       roomTag: alice.roomTag,
       senderTag: alice.localSenderTag,

@@ -18,7 +18,7 @@ import {
   sealCallV4Frame,
   unwrapSenderKey,
   wrapSenderKey,
-} from './callCrypto'
+} from '@iris/calls/crypto'
 import {
   CallV4Receiver,
   FLAG_ENCRYPTED,
@@ -26,7 +26,7 @@ import {
   computeRoomTag,
   encodeCallV4,
   senderTagFromPeer,
-} from './callProtocolV4'
+} from '@iris/calls/protocolV4'
 import { GroupCallSession, GROUP_CALL_PORT, canonicalCompressedPeer } from './groupCallSession'
 import { NostrWorkerClient } from './nostrWorkerClient'
 import { parseLinkInviteInput } from './linkInvites'

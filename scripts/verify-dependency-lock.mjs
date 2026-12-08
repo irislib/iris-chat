@@ -25,6 +25,10 @@ const releases = {
     "url": "https://registry.npmjs.org/nostr-double-ratchet/-/nostr-double-ratchet-0.0.189.tgz",
     "integrity": "sha512-FNDz6KvHBYIQQrMW02Pyw/1gYFrijX8lnpITCdA+X+A/nRMjUUilzWTAsD1IeRTDbeBEJ4rxQ284bIpPXzR9kw=="
   },
+  "@iris/calls": {
+    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.37/iris-calls-0.1.2.tgz",
+    "integrity": "sha512-cbDvP6d4eWUxwq2w6li/zKdbhjO2BUk3IptGaz5H/irMLkY6DojdZ5lEv9iW5+4uskyRzWB+4yDf/mN5fevvHg=="
+  },
   "@iris/identity": {
     "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.31/iris-identity-0.6.0.tgz",
     "integrity": "sha512-I9E9zdLpQxXz/iSDrsWVQnzYtug7rdqh8lvik73Xigyjv8ukZzMyFlMGCr9jrSIUTe685u4cWBog2XNH8Eyv+g=="

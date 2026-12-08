@@ -1,7 +1,7 @@
 import { finalizeEvent, generateSecretKey, getEventHash, type VerifiedEvent } from 'nostr-tools'
 import { verifyEvent } from 'nostr-pubsub/verify'
 import { hasMetadataPrivacyVersion, Invite, type Rumor } from 'nostr-double-ratchet'
-import { CALL_CODEC, validCallId } from './callProtocol'
+import { CALL_CODEC, validCallId } from '@iris/calls/protocolV3'
 import { namesNoRecipient } from './workerPublicationPolicy'
 
 export const CALL_WAKE_KIND = 21111

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { callSettings, setCallSettings } from '../lib/callSettings'
-  import { callQualityOptions, normalizeCallQuality, type CallQuality } from '../lib/callQuality'
+  import { callQualityOptions, normalizeCallQuality, type CallQuality } from '@iris/calls/quality'
 </script>
 <div class="space-y-3">
   <label class="flex items-center justify-between gap-4 text-sm">

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserCallMedia, type CallMediaCallbacks } from './callMedia'
-import type { MediaFrame } from './callProtocol'
+import type { MediaFrame } from '@iris/calls/protocolV3'
 
 const codec = vi.hoisted(() => ({
   encode: vi.fn(() => new Uint8Array([0xf8, 0x01, 0x02, 0x03])),
   decode: vi.fn(() => new Float32Array(960)),
   close: vi.fn(),
 }))
-vi.mock('./callOpus', () => ({
+vi.mock('@iris/calls/opus', () => ({
   CallOpus: { open: async () => codec },
   isDtxPacket: (packet: Uint8Array) => packet.length <= 2,
 }))

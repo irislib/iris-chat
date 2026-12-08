@@ -11,7 +11,7 @@ import {
   sealCallV4Frame,
   unwrapSenderKey,
   wrapSenderKey,
-} from './callCrypto'
+} from '@iris/calls/crypto'
 import {
   CallV4Receiver,
   FLAG_ENCRYPTED,
@@ -22,8 +22,8 @@ import {
   encodeCallV4,
   senderTagFromPeer,
   type CallV4Header,
-} from './callProtocolV4'
-import { CallTopology } from './callTopology'
+} from '@iris/calls/protocolV4'
+import { CallTopology } from '@iris/calls/topology'
 
 const VECTORS_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'callProtocolV4.vectors.json')
 
