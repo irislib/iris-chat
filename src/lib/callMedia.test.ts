@@ -105,4 +105,15 @@ describe('compressed call media', () => {
     await expect(new BrowserCallMedia({} as CallMediaCallbacks).open(true)).rejects.toThrow('Update your browser')
     expect(capture).not.toHaveBeenCalled()
   })
+  it('prefers the front camera when opening video calls', async () => {
+    const capture = vi.fn(async () => { throw new Error('stop after capture check') })
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: capture } })
+    vi.stubGlobal('AudioWorkletNode', class {})
+    vi.stubGlobal('VideoEncoder', class { static isConfigSupported = async () => ({ supported: true }) })
+    vi.stubGlobal('VideoDecoder', class { static isConfigSupported = async () => ({ supported: true }) })
+    await expect(new BrowserCallMedia({} as CallMediaCallbacks).open(true)).rejects.toThrow('stop after capture check')
+    expect(capture).toHaveBeenCalledWith(expect.objectContaining({
+      video: expect.objectContaining({ facingMode: { ideal: 'user' } }),
+    }))
+  })
 })

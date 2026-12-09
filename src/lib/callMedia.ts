@@ -104,7 +104,7 @@ export class BrowserCallMedia {
     this.opus = opus
     try {
       const size = callEncoding(quality)
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: this.microphoneConstraints(), video: video ? { width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.maxFramerate, max: 30 } } : false })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: this.microphoneConstraints(), video: video ? { facingMode: { ideal: 'user' }, width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.maxFramerate, max: 30 } } : false })
       if (token !== this.generation) { stream.getTracks().forEach(track => track.stop()); throw new Error('Call ended') }
       this.stream = stream
       stream.getTracks().forEach(track => { track.enabled = false })

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { callState, callError, callMediaStats, localCallStream, remoteCallVideo, answerCall, endCall, dismissCall, toggleCallMute, toggleCallCamera, callScreenSharing, toggleCallScreenShare } from '../lib/calls'
-  import { callSettings } from '../lib/callSettings'
+  import { callSettings, setCallSettings, shouldMirrorLocalVideo } from '../lib/callSettings'
   import CallQualityControls from './CallQualityControls.svelte'
   import CallDeviceControls from './CallDeviceControls.svelte'
   import Avatar from './Avatar.svelte'
@@ -20,6 +20,9 @@
   $effect(() => { const id = $callState?.id ?? ''; if (id !== qualityCallId) { qualityCallId = id; showQuality = false } })
   let elapsed = $derived($callState?.connected ? Math.max(0, Math.floor((now - $callState.connected) / 1000)) : 0)
   let duration = $derived(`${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`)
+  let localFacingMode = $derived($localCallStream?.getVideoTracks?.()[0]?.getSettings?.().facingMode ?? null)
+  let canMirrorLocalVideo = $derived(!$callScreenSharing.active && localFacingMode !== 'environment')
+  let localVideoMirrored = $derived(shouldMirrorLocalVideo($callScreenSharing.active, localFacingMode, $callSettings.mirrorVideo))
   async function answer(video: boolean) { if (answering) return; answering = true; try { await answerCall(video) } finally { answering = false } }
 </script>
 
@@ -42,12 +45,31 @@
       {#if $callError}<p class="call-error" role="alert">{$callError}</p>{/if}
     </div>
     {#if $callState.camera && $localCallStream && $callState.status !== 'ended'}
-      <video class="local-video" class:screen-preview={$callScreenSharing.active} bind:this={localVideo} muted autoplay playsinline aria-label={$callScreenSharing.active ? 'Your screen' : 'Your camera'}></video>
+      <video class="local-video" class:mirrored={localVideoMirrored} class:screen-preview={$callScreenSharing.active} bind:this={localVideo} muted autoplay playsinline aria-label={$callScreenSharing.active ? 'Your screen' : 'Your camera'}></video>
     {/if}
     {#if showQuality && $callState.status !== 'ended'}
       <div class="quality-panel" role="region" aria-label="Call settings">
         <CallDeviceControls />
-        {#if $callState.video}<div class="quality-options"><CallQualityControls /></div>{/if}
+        {#if $callState.video}
+          <div class="quality-options">
+            {#if canMirrorLocalVideo}
+              <div class="mirror-option">
+                <span>Mirror video</span>
+                <button
+                  class="mirror-switch"
+                  class:on={$callSettings.mirrorVideo !== false}
+                  role="switch"
+                  aria-checked={$callSettings.mirrorVideo !== false}
+                  aria-label="Mirror video"
+                  onclick={() => setCallSettings({ mirrorVideo: $callSettings.mirrorVideo === false })}
+                >
+                  <span></span>
+                </button>
+              </div>
+            {/if}
+            <CallQualityControls />
+          </div>
+        {/if}
       </div>
     {/if}
     <div class="call-controls">
@@ -90,7 +112,7 @@
   .round { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; background: #ffffff25; color: white; }
   .round > span { font-size: 26px; }
   .round:hover { filter: brightness(1.16); }
-  .round:focus-visible, .done:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+  .round:focus-visible, .done:focus-visible, .mirror-switch:focus-visible { outline: 3px solid white; outline-offset: 4px; }
   .round.off { background: white; color: #172328; }
   .round.answer { background: #22a66d; }
   .round.decline { background: #e34550; }
@@ -99,9 +121,15 @@
   .remote-video :global(canvas) { width: 100%; height: 100%; object-fit: contain; }
   .remote-video.audio-only { width: 1px; height: 1px; opacity: 0; }
   .quality-panel { position: absolute; bottom: 170px; z-index: 3; width: min(340px, calc(100vw - 32px)); max-height: calc(100dvh - 200px); overflow-y: auto; padding: 20px; border-radius: 18px; background: #172328f5; }
-  .quality-options { margin-top: 20px; }
-  .local-video { position: absolute; top: 24px; right: 24px; width: min(28vw, 180px); border-radius: 14px; transform: scaleX(-1); box-shadow: 0 2px 20px #0005; }
-  .local-video.screen-preview { transform: none; width: min(36vw, 240px); }
+  .quality-options { margin-top: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .mirror-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 14px; }
+  .mirror-switch { width: 40px; height: 22px; border-radius: 999px; background: #ffffff30; position: relative; transition: background-color 150ms; flex-shrink: 0; }
+  .mirror-switch.on { background: #22a66d; }
+  .mirror-switch > span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: white; transition: transform 150ms; }
+  .mirror-switch.on > span { transform: translateX(18px); }
+  .local-video { position: absolute; top: 24px; right: 24px; width: min(28vw, 180px); border-radius: 14px; box-shadow: 0 2px 20px #0005; }
+  .local-video.mirrored { transform: scaleX(-1); }
+  .local-video.screen-preview { width: min(36vw, 240px); }
   .done { background: #ffffff20; border-radius: 24px; padding: 12px 40px; }
   .call-toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; gap: 16px; align-items: center; background: #3f2020; color: white; padding: 16px 20px; border-radius: 16px; max-width: 90vw; }
   @media (max-width: 500px) { .call-person { margin-top: 15vh; } .call-controls { gap: 16px; } .round { width: 56px; height: 56px; } }

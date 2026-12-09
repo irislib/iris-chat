@@ -1150,7 +1150,7 @@
         {:else if detailPage === 'calls'}
       <section class="mb-6">
         <div class="space-y-4">
-          {#each [{ key: 'voice' as const, label: 'Voice calls' }, { key: 'video' as const, label: 'Video calls' }, { key: 'ringtone' as const, label: 'Ring sound' }] as option}
+          {#each [{ key: 'voice' as const, label: 'Voice calls' }, { key: 'video' as const, label: 'Video calls' }, { key: 'ringtone' as const, label: 'Ring sound' }, { key: 'mirrorVideo' as const, label: 'Mirror video' }] as option}
             <div class="flex items-center justify-between gap-4">
               <span class="text-sm flex-1 min-w-0">{option.label}</span>
               <button class="w-10 h-5 rounded-full transition-colors relative {$callSettings[option.key] ? 'bg-primary' : 'bg-gray-600'}" role="switch" aria-checked={$callSettings[option.key]} aria-label={option.label} onclick={() => setCallSettings({ [option.key]: !$callSettings[option.key] })}>
