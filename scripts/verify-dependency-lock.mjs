@@ -22,8 +22,8 @@ const releases = {
     "integrity": "sha512-XwTcDf82GcQFfCchw5m0ZMcASndT91TszSUD5TPEMzm23PmVcPXYu4PBrAdLnKZYmkkFRoI9TzXFWBaSQw1xUg=="
   },
   "nostr-double-ratchet": {
-    "url": "https://registry.npmjs.org/nostr-double-ratchet/-/nostr-double-ratchet-0.0.189.tgz",
-    "integrity": "sha512-FNDz6KvHBYIQQrMW02Pyw/1gYFrijX8lnpITCdA+X+A/nRMjUUilzWTAsD1IeRTDbeBEJ4rxQ284bIpPXzR9kw=="
+    "url": "https://registry.npmjs.org/nostr-double-ratchet/-/nostr-double-ratchet-0.0.190.tgz",
+    "integrity": "sha512-7xYUBnnztJkr1sKDL5R84yU25mwMGHIHPWYl/IEbDgV0+nZ0KGqh3u+z+TWOEZwSDUV6k1mg9uXKMHCruByacw=="
   },
   "@iris/calls": {
     "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.38/iris-calls-0.1.3.tgz",

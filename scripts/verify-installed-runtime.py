@@ -17,10 +17,10 @@ pins = json.loads((root / 'scripts/runtime-cohort.json').read_text())['packages'
 # The app's ratchet is released independently of the shared transport cohort.
 # Audit every installed path into its immutable archive at the same build gate.
 pins['nostr-double-ratchet'] = {
-    'version': '0.0.189',
-    'url': 'https://registry.npmjs.org/nostr-double-ratchet/-/nostr-double-ratchet-0.0.189.tgz',
-    'sha256': 'fc1cc2fd6ecd97ca0956c8a5ac08912513bf62ee808130a9953b494139d7e950',
-    'integrity': 'sha512-FNDz6KvHBYIQQrMW02Pyw/1gYFrijX8lnpITCdA+X+A/nRMjUUilzWTAsD1IeRTDbeBEJ4rxQ284bIpPXzR9kw==',
+    'version': '0.0.190',
+    'url': 'https://registry.npmjs.org/nostr-double-ratchet/-/nostr-double-ratchet-0.0.190.tgz',
+    'sha256': 'c9a313653ee65ee7420179376ae7996e481700131571b12672f2dab424f041f7',
+    'integrity': 'sha512-7xYUBnnztJkr1sKDL5R84yU25mwMGHIHPWYl/IEbDgV0+nZ0KGqh3u+z+TWOEZwSDUV6k1mg9uXKMHCruByacw==',
 }
 pins['@fips/file-transfer'] = json.loads((root / 'scripts/file-transfer-release.json').read_text())
 nodes, missing = {}, []
