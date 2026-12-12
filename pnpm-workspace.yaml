@@ -8,7 +8,7 @@ overrides:
   '@hashtree/fips-transport': $@hashtree/fips-transport
   '@hashtree/index': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.66/hashtree-index-0.1.23.tgz
   '@hashtree/mesh': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.71/hashtree-mesh-0.3.5.tgz
-  '@hashtree/nostr': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.71/hashtree-nostr-0.2.15.tgz
+  '@hashtree/nostr': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.76/hashtree-nostr-0.2.17.tgz
   '@hashtree/nostr-pubsub': $@hashtree/nostr-pubsub
   '@hashtree/worker': $@hashtree/worker
   nostr-pubsub: $nostr-pubsub
