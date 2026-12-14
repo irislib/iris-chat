@@ -30,8 +30,8 @@ const releases = {
     "integrity": "sha512-gVLA7HHWuXOWGxNyIEmXOz5G4k27o1G90PG20y6XiA1iZ8oUMa8nSEW8YkIjMnZsgo+Gkq/QCehJQR8myn/JrQ=="
   },
   "@iris/identity": {
-    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.31/iris-identity-0.6.0.tgz",
-    "integrity": "sha512-I9E9zdLpQxXz/iSDrsWVQnzYtug7rdqh8lvik73Xigyjv8ukZzMyFlMGCr9jrSIUTe685u4cWBog2XNH8Eyv+g=="
+    "url": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.48/iris-identity-0.6.4.tgz",
+    "integrity": "sha512-t6s5MUSaxTRL+loldez19AOlDw4skZveG6269OfSwG/SDaC9gJEo2d4Q1kx0fTdrvmQquGfGHw1pddF/I11xyw=="
   }
 }
 
