@@ -17,8 +17,9 @@ const mocks = vi.hoisted(() => {
     delivered: 1,
     seen: 2,
   }
-  const state: { userRecords: Map<string, any> } = {
+  const state: { userRecords: Map<string, any>; stateListeners: Set<() => void> } = {
     userRecords: new Map(),
+    stateListeners: new Set(),
   }
 
   return {
@@ -48,8 +49,13 @@ const mocks = vi.hoisted(() => {
       .fn()
       .mockRejectedValue(new Error('manager unavailable in test')),
     getUserRecords: () => state.userRecords,
+    onStateChange: (listener: () => void) => {
+      state.stateListeners.add(listener)
+      return () => { state.stateListeners.delete(listener) }
+    },
     setUserRecords: (value: Map<string, any>) => {
       state.userRecords = value
+      for (const listener of state.stateListeners) listener()
     },
   }
 })
@@ -112,6 +118,7 @@ vi.mock('./privateChats', () => ({
     sendReceipt: vi.fn().mockResolvedValue(undefined),
     getState: () => ({ currentDevicePubkey: MY_PUBKEY, sessionManagerReady: true }),
     getSessionUserRecords: () => mocks.getUserRecords(),
+    onStateChange: (listener: () => void) => mocks.onStateChange(listener),
     onGroupEvent: () => () => {},
     onDurableSessionEvent: (_kinds: readonly number[], callback: NonNullable<typeof mocks.durableCallback>) => {
       mocks.durableCallback = callback

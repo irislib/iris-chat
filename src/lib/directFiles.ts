@@ -43,6 +43,7 @@ interface Runtime {
 
 export const directFileTransfers = writable<Map<string, DirectFileTransfer>>(new Map())
 const records = new Map<string, TransferRecord>()
+const lastRestrictedDevices = new Map<string, string>()
 const loading = new Set<string>()
 const objectUrls = new Set<string>()
 const pendingSends = new Set<Promise<void>>()
@@ -50,7 +51,11 @@ let active: Runtime | undefined
 let generation = 0
 let unsubscribe: (() => void) | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
+let refreshTimerIntervalMs = 0
+let visibilityCleanup: (() => void) | undefined
 let pendingWrites = Promise.resolve()
+const ACTIVE_VISIBLE_REFRESH_MS = 2_000
+const ACTIVE_HIDDEN_REFRESH_MS = 15_000
 const isActive = (status: DirectFileStatus) => ['offered', 'connecting', 'transferring', 'paused'].includes(status)
 const now = () => Math.floor(Date.now() / 1000)
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
@@ -75,6 +80,10 @@ function publish(record: TransferRecord, persist = true, runtime = active): void
       (record.blobs?.[index]?.size === file.sizeBytes || file.canDownload === true),
   })) }
   records.set(record.id, record)
+  if (!isActive(record.status)) {
+    lastRestrictedDevices.delete(record.id)
+  }
+  syncRefreshTimer()
   const { wire: _wire, chatId: _chatId, offer: _offer, blobs: _blobs, ...snapshot } = record
   directFileTransfers.update(all => new Map(all).set(record.id, snapshot))
   if (persist && runtime) {
@@ -124,6 +133,7 @@ async function ingest(runtime: Runtime, chat: ChatSession, wire: string, isMine:
       if (!needsSource && active === runtime) {
         const allowed = knownDirectFileDevices(offer.recipient).filter(device => device !== runtime.device)
         if (allowed.length && !isChatRejected(offer.recipient, getMessageRequestPolicyContext())) {
+          lastRestrictedDevices.set(offer.id, allowed.join(','))
           runtime.tcp.registerOffer(offer.id, offer.token, allowed,
             specs(offer).map((file, index) => ({ ...file, blob: blobs![index] })),
             { version: 2, expires: offer.expires_at_secs * 1000 })
@@ -155,6 +165,30 @@ async function revoke(runtime: Runtime, id: string): Promise<void> {
   await runtime.storage.forgetSources(id)
 }
 
+function hasActiveTransfers(): boolean {
+  for (const record of records.values()) {
+    if (isActive(record.status)) return true
+  }
+  return false
+}
+
+function syncRefreshTimer(): void {
+  if (!active || !hasActiveTransfers()) {
+    if (refreshTimer) {
+      clearInterval(refreshTimer)
+      refreshTimer = undefined
+      refreshTimerIntervalMs = 0
+    }
+    return
+  }
+  const hidden = typeof document !== 'undefined' && document.hidden
+  const targetMs = hidden ? ACTIVE_HIDDEN_REFRESH_MS : ACTIVE_VISIBLE_REFRESH_MS
+  if (refreshTimer && refreshTimerIntervalMs === targetMs) return
+  if (refreshTimer) clearInterval(refreshTimer)
+  refreshTimerIntervalMs = targetMs
+  refreshTimer = setInterval(refreshAuthorization, targetMs)
+}
+
 function refreshAuthorization(): void {
   const runtime = active
   if (!runtime) return
@@ -169,12 +203,17 @@ function refreshAuthorization(): void {
     } else if (record.isSender) {
       const allowed = isChatRejected(record.offer.recipient, getMessageRequestPolicyContext()) ? [] :
         knownDirectFileDevices(record.offer.recipient).filter(device => device !== runtime.device)
-      runtime.tcp.restrictOffer(record.id, allowed)
+      const allowedKey = allowed.join(',')
+      if (lastRestrictedDevices.get(record.id) !== allowedKey) {
+        lastRestrictedDevices.set(record.id, allowedKey)
+        runtime.tcp.restrictOffer(record.id, allowed)
+      }
     } else if (record.status !== 'offered' && !receiverAllowed(runtime, record.offer)) {
       publish({ ...record, status: 'cancelled', error: 'This device is no longer linked.' })
       void revoke(runtime, record.id).catch(() => undefined)
     }
   }
+  syncRefreshTimer()
 }
 
 export async function attachDirectFiles(endpoint: FipsDatagramEndpoint, owner: string, secret: Uint8Array,
@@ -212,19 +251,39 @@ export async function attachDirectFiles(endpoint: FipsDatagramEndpoint, owner: s
   })
   const runtime: Runtime = { owner, device, secret: new Uint8Array(secret), tcp, storage, connect }
   active = runtime
-  unsubscribe = chats.subscribe(all => {
+  const unsubChats = chats.subscribe(all => {
     for (const chat of all.values()) for (const message of chat.messages) {
       void ingest(runtime, chat, message.content, message.isMine).catch(() => undefined)
     }
     refreshAuthorization()
   })
-  refreshTimer = setInterval(refreshAuthorization, 1000)
+  const unsubDevices = devices.subscribe(() => refreshAuthorization())
+  const ndrRuntime = getNdrRuntime() as { onStateChange?: (cb: () => void) => () => void }
+  const unsubRuntime = typeof ndrRuntime.onStateChange === 'function'
+    ? ndrRuntime.onStateChange(() => refreshAuthorization())
+    : undefined
+  unsubscribe = () => {
+    unsubChats()
+    unsubDevices()
+    unsubRuntime?.()
+  }
+  if (typeof document !== 'undefined') {
+    const onVisibilityChange = () => {
+      syncRefreshTimer()
+      if (!document.hidden) refreshAuthorization()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    visibilityCleanup = () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+  syncRefreshTimer()
 }
 
 export async function detachDirectFiles(): Promise<void> {
   generation++
   unsubscribe?.(); unsubscribe = undefined
-  clearInterval(refreshTimer); refreshTimer = undefined
+  visibilityCleanup?.(); visibilityCleanup = undefined
+  clearInterval(refreshTimer); refreshTimer = undefined; refreshTimerIntervalMs = 0
+  lastRestrictedDevices.clear()
   const previous = active
   active = undefined
   for (const record of records.values()) if (isActive(record.status)) {

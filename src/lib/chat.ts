@@ -157,12 +157,17 @@ export const invites = writable<Map<string, ActiveInvite>>(new Map())
 export const closeInviteOnAccept = writable(true)
 let isInitialized = false
 let invitesInitialized = false
-let runtimePoller: ReturnType<typeof setInterval> | null = null
+let runtimeFallbackPoller: ReturnType<typeof setInterval> | null = null
+let runtimeRetryTimer: ReturnType<typeof setTimeout> | null = null
+let runtimeSyncScheduled = false
 let runtimeStateCleanup: (() => void) | null = null
+let runtimeVisibilityCleanup: (() => void) | null = null
 let lastRuntimeSyncKey = ''
 const setupUserInFlight = new Set<string>()
 const setupUserLastAttempt = new Map<string, number>()
 const SETUP_USER_RETRY_COOLDOWN_MS = 1500
+const RUNTIME_SYNC_ERROR_RETRY_MS = 500
+const RUNTIME_SYNC_FALLBACK_INTERVAL_MS = 30_000
 
 let runtimeSessionSubscribed = false
 let runtimeSubscriptionPromise: Promise<void> | null = null
@@ -401,24 +406,100 @@ function subscribeToNdrRuntimeEvents(): void {
   })
   const stopEvents = runtime.onSessionEvent((rumor, from, meta) => {
     if (durableKinds.includes(rumor.kind) || [10461, 10462, 37368, GROUP_WAKE_KIND, MESSAGE_EDIT_KIND, MESSAGE_DELETE_KIND].includes(rumor.kind)) return
-    handleManagerEvent(rumor, from, meta).catch((e) =>
-      console.error('[chat] Failed to handle NdrRuntime event:', e)
-    )
+    handleManagerEvent(rumor, from, meta)
+      .then(() => scheduleRuntimeChatSync())
+      .catch((e) =>
+        console.error('[chat] Failed to handle NdrRuntime event:', e)
+      )
   })
   runtimeSessionEventCleanup = () => { stopMutations(); stopDurable(); stopEvents(); stopGroupInvites(); stopGroupRosters() }
+}
+
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden
+}
+
+function clearRuntimeSyncTimers(): void {
+  if (runtimeFallbackPoller) {
+    clearInterval(runtimeFallbackPoller)
+    runtimeFallbackPoller = null
+  }
+  if (runtimeRetryTimer) {
+    clearTimeout(runtimeRetryTimer)
+    runtimeRetryTimer = null
+  }
+}
+
+function scheduleRuntimeRetry(delayMs: number): void {
+  if (!runtimeStateCleanup || isDocumentHidden()) return
+  if (runtimeRetryTimer) {
+    clearTimeout(runtimeRetryTimer)
+  }
+  runtimeRetryTimer = setTimeout(() => {
+    runtimeRetryTimer = null
+    if (!runtimeStateCleanup || isDocumentHidden()) return
+    syncRuntimeChats()
+  }, delayMs)
+}
+
+function scheduleRuntimeChatSync(): void {
+  if (runtimeSyncScheduled || !runtimeStateCleanup) return
+  runtimeSyncScheduled = true
+  queueMicrotask(() => {
+    runtimeSyncScheduled = false
+    if (!runtimeStateCleanup) return
+    syncRuntimeChats()
+  })
+}
+
+function updateRuntimeFallbackPoller(): void {
+  if (!runtimeStateCleanup || isDocumentHidden()) {
+    if (runtimeFallbackPoller) {
+      clearInterval(runtimeFallbackPoller)
+      runtimeFallbackPoller = null
+    }
+    return
+  }
+  if (!runtimeFallbackPoller && typeof document !== 'undefined') {
+    runtimeFallbackPoller = setInterval(() => {
+      if (!isDocumentHidden()) {
+        syncRuntimeChats()
+      }
+    }, RUNTIME_SYNC_FALLBACK_INTERVAL_MS)
+  }
 }
 
 function startNdrRuntimePoller(): void {
   if (!runtimeStateCleanup) {
     const runtime = getNdrRuntime()
+    const cleanups: Array<() => void> = []
     if (typeof runtime.onStateChange === 'function') {
-      runtimeStateCleanup = runtime.onStateChange(() => syncRuntimeChats())
+      cleanups.push(runtime.onStateChange(() => scheduleRuntimeChatSync()))
+    }
+    const sessionManager = typeof runtime.getSessionManager === 'function' ? runtime.getSessionManager() : null
+    if (sessionManager && typeof sessionManager.onMessagePushAuthorsChanged === 'function') {
+      cleanups.push(sessionManager.onMessagePushAuthorsChanged(() => scheduleRuntimeChatSync()))
+    }
+    cleanups.push(messageRequests.subscribe(() => scheduleRuntimeChatSync()))
+    cleanups.push(chats.subscribe(() => scheduleRuntimeChatSync()))
+    runtimeStateCleanup = () => {
+      for (const cleanup of cleanups.splice(0)) cleanup()
     }
   }
-  if (!runtimePoller) {
-    runtimePoller = setInterval(() => syncRuntimeChats(), 500)
-    syncRuntimeChats()
+  if (!runtimeVisibilityCleanup && typeof document !== 'undefined') {
+    const onVisibilityChange = () => {
+      updateRuntimeFallbackPoller()
+      if (!isDocumentHidden()) {
+        scheduleRuntimeChatSync()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    runtimeVisibilityCleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }
+  updateRuntimeFallbackPoller()
+  syncRuntimeChats()
 }
 
 async function handleRuntimeGroupEvent(event: GroupDecryptedEvent): Promise<void> {
@@ -552,18 +633,26 @@ function syncRuntimeChats(): void {
   const policyCtx = getMessageRequestPolicyContext()
   const latestChats = get(chats)
   const now = Date.now()
+  let nextSetupRetryDelayMs: number | null = null
   for (const [pubkey, record] of userRecords) {
     if (pubkey === myPubkey) continue
-    if (
-      needsManagerUserSetup(record) &&
-      !setupUserInFlight.has(pubkey) &&
-      now - (setupUserLastAttempt.get(pubkey) ?? 0) >= SETUP_USER_RETRY_COOLDOWN_MS
-    ) {
-      setupUserInFlight.add(pubkey)
-      setupUserLastAttempt.set(pubkey, now)
-      void runtime.setupUser(pubkey)
-        .catch((e) => console.error('[chat] Failed to refresh runtime user setup:', e))
-        .finally(() => { setupUserInFlight.delete(pubkey) })
+    if (needsManagerUserSetup(record)) {
+      const elapsed = now - (setupUserLastAttempt.get(pubkey) ?? 0)
+      if (!setupUserInFlight.has(pubkey) && elapsed >= SETUP_USER_RETRY_COOLDOWN_MS) {
+        setupUserInFlight.add(pubkey)
+        setupUserLastAttempt.set(pubkey, now)
+        void runtime.setupUser(pubkey)
+          .catch((e) => console.error('[chat] Failed to refresh runtime user setup:', e))
+          .finally(() => {
+            setupUserInFlight.delete(pubkey)
+            scheduleRuntimeChatSync()
+          })
+      } else if (!setupUserInFlight.has(pubkey)) {
+        const remaining = Math.max(50, SETUP_USER_RETRY_COOLDOWN_MS - elapsed)
+        nextSetupRetryDelayMs = nextSetupRetryDelayMs === null
+          ? remaining
+          : Math.min(nextSetupRetryDelayMs, remaining)
+      }
     }
     if (latestChats.has(pubkey)) continue
     // Group transport setup also creates pairwise sessions. A session alone
@@ -582,8 +671,13 @@ function syncRuntimeChats(): void {
     ensureManagerChat(pubkey).catch((e) => {
       // A transient read failure must not suppress all later recovery attempts.
       if (lastRuntimeSyncKey === syncKey) lastRuntimeSyncKey = ''
+      scheduleRuntimeRetry(RUNTIME_SYNC_ERROR_RETRY_MS)
       console.error('[chat] Failed to sync manager chat:', e)
     })
+  }
+
+  if (nextSetupRetryDelayMs !== null) {
+    scheduleRuntimeRetry(nextSetupRetryDelayMs)
   }
 }
 
@@ -2021,10 +2115,10 @@ export async function clearChatData(): Promise<void> {
     groupRuntimeCleanup?.()
     groupRuntimeCleanup = null
     groupRuntimeSubscribed = false
-    if (runtimePoller) {
-      clearInterval(runtimePoller)
-      runtimePoller = null
-    }
+    clearRuntimeSyncTimers()
+    runtimeSyncScheduled = false
+    runtimeVisibilityCleanup?.()
+    runtimeVisibilityCleanup = null
     runtimeStateCleanup?.()
     runtimeStateCleanup = null
     lastRuntimeSyncKey = ''

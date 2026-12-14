@@ -46,28 +46,28 @@
       "integrity": "sha512-XkfW9Z+9TYSIzcpRGHtMXhoUm+Ol2N1RtUiZXxoEmaDUaVaLlpgGBNaujpcRmeDYX0IoGmYQ8v2eqOe7pTJjGg=="
     },
     "@hashtree/nostr": {
-      "version": "0.2.17",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.76/hashtree-nostr-0.2.17.tgz",
-      "sha256": "917ddf28badf50d32587040baac418e62152ac27fab11b1c42a500e847526f69",
-      "integrity": "sha512-z9I0aYmgCa5LKqqJMnvNkY+U3Lpf3qh5dnvXbO42FdrgGKePNM7PUnc2Y4o4rcy/EiXIiG1hH/IYxIqVec6CpA=="
+      "version": "0.2.18",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.78/hashtree-nostr-0.2.18.tgz",
+      "sha256": "374aae0ae17ed5f52265d4d49db714fba343ba4b184b18decb340c6c3d8b6cc6",
+      "integrity": "sha512-VGorBYNsLBZp4arOzaq1rycd4yFp5JLwxdkVTNZg1HV8o/5PiSpLZR1tQd6iLayRyDPVeIbphZzn/cLqRkoftw=="
     },
     "@hashtree/fips-transport": {
-      "version": "0.5.12",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.76/hashtree-fips-transport-0.5.12.tgz",
-      "sha256": "3c26ccf610c71ea4d0fd25c7402c5a79e0c0f956f333bffa5cfdb6d937e23014",
-      "integrity": "sha512-Y6M1fhpvOlZiueOTOBvQxzDLn3cg7piOveRwrPgvUQqF/1uJgT95bqDQETR3qIF5kQ3OiZBHHj3UMQj8l2DA3Q=="
+      "version": "0.5.13",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.78/hashtree-fips-transport-0.5.13.tgz",
+      "sha256": "b661bf7d1fd38f4b67091b36b792d9bd1cb3542d6247324c9d1823e113642045",
+      "integrity": "sha512-cHMFvqpiPqRIvZFydQlje7W0UNgD2JcSKyeYkZjZ7xY12pmHzQEtEZg1BNco8clIE1/lERUl0etL/X3AqE/CVg=="
     },
     "@hashtree/nostr-pubsub": {
-      "version": "0.1.22",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.75/hashtree-nostr-pubsub-0.1.22.tgz",
-      "sha256": "7afb34c52a3c0b6b49f4acb463374be9cb63c6f950b68c74c869f11e95930cd3",
-      "integrity": "sha512-IrnhcDe1FsrU7pTn1HR8TnyeE26cd1SRjRY7lcMhCSZgrnrw9f/Dn8C9qiHuJODYZumEy3F3fT0AZW4bDjf4zA=="
+      "version": "0.1.23",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.78/hashtree-nostr-pubsub-0.1.23.tgz",
+      "sha256": "53ad6b190e655034c6665783a5bdfa9351566c34c0ff51922eac7dafd7a73acf",
+      "integrity": "sha512-5gttW8xxOU8s+i0VzimeeoBBkFTrnEeLdBLXEy0jKO1aixK8Gx+SIZjMH5uLILcd2/u7eQGt81A5yEOdOOwT/g=="
     },
     "@hashtree/worker": {
-      "version": "0.4.45",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.76/hashtree-worker-0.4.45.tgz",
-      "sha256": "691d8b1269669a0cc272a1e702a1d9897d4f58e5993204b9c303ccf37f98e7ec",
-      "integrity": "sha512-Luq8cfBq2PGxMSfCRIIl84u0wmnxd+lB0igLCYCPGNMa86pcpg/ZTllcPnMd2PzgQ7esg7luswiGqJo05mkPbA=="
+      "version": "0.4.46",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.78/hashtree-worker-0.4.46.tgz",
+      "sha256": "d62281f2d365439d614492efc4d86a812475583ec90e61a14a94448e311669af",
+      "integrity": "sha512-icH+idY9yBLG8JsvDEQ73uSCnOJ1l6wGU6fvqu/HMVDwpz93XB4TyNxPSROKN1I7csUX0G8VOXmykGIOJdJehA=="
     },
     "@fips/core": {
       "version": "0.0.68",
@@ -106,10 +106,10 @@
       "integrity": "sha512-qzridjIguX++kpXYJr0ZKDA59LstnaKWD74unH5bWeg4/LAn1XBxNsfomJKlJeEUh4D43RuUUTfJc56mFxVJpQ=="
     },
     "nostr-pubsub": {
-      "version": "0.5.53",
-      "url": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-ts-v0.5.53/nostr-pubsub-0.5.53.tgz",
-      "sha256": "c993e57e1463df4d665ea9c87655efdfa7edcfd44bca04a320297c9b2b737060",
-      "integrity": "sha512-coenCG4rJtwZXc7nODi30yxB/Xz3Phr/kheO6Z/PBAuXFuES/qitjwfvaJYRRjyExSL+fWUjf4S+Eo6IrCs2BA=="
+      "version": "0.5.55",
+      "url": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-ts-v0.5.55/nostr-pubsub-0.5.55.tgz",
+      "sha256": "fa6019fbc579160fe304134d9dd9f02c7cba86f6a746bd7947838a343225c5c3",
+      "integrity": "sha512-o1zMXzETK6z3EEwMCv70EVN99X9U+l5jp0Kwd0rVtJejQM/4eauluHUePyLqsRyy1Hyz2TwQC3e6kK3Qj3nJTg=="
     },
     "nostr-social-graph": {
       "version": "4.4.2",
@@ -118,10 +118,10 @@
       "integrity": "sha512-IKrcQi8rEYBIcBWOAhtTfqsjRLikxT5HQxWrcXNcS8vuDGnXUwC2cMGae6PonV5KmqZ/WE+pD209fia86IsAew=="
     },
     "@fips/tcp": {
-      "version": "0.2.9",
-      "url": "https://github.com/mmalmi/fips-tcp/releases/download/fips-tcp-ts-v0.2.9/fips-tcp-0.2.9.tgz",
-      "sha256": "3f1f7928f5280ee0e0798015055d8be59aecf9efe14b7f592c9677cb7fab5488",
-      "integrity": "sha512-Nw4UVlH20mUXZSN0I5YcilDMA3zaYKx+etTx0+RNm1xCiwlFKnbP0yfqd4eygZWhxbQj1TFC5nFhS6xsMJ2N/w=="
+      "version": "0.2.10",
+      "url": "https://github.com/mmalmi/fips-tcp/releases/download/fips-tcp-ts-v0.2.10/fips-tcp-0.2.10.tgz",
+      "sha256": "10bbd2c8e6c626ce1373a1f907738c538e466a9d32edf53349405803182ba113",
+      "integrity": "sha512-wO58RlNYQJLPWAAiOiVsRut9snWgH5BtViONazcz2rCkjH4KktWDp1AQKlT6IQ3e5CKU8ev1MGpNfbbdgQo5fA=="
     }
   },
   "coherence": {

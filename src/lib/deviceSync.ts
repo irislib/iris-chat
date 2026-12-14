@@ -1017,7 +1017,7 @@ async function updateRuntime(
       discoveryApp: DEVICE_SYNC_SCOPE,
       allowIncomingPeer: allowedFilePeer,
       maxConnections: Math.max(16, state.registeredDevices.length + 1),
-      maxAutoConnections: 16,
+      maxAutoConnections: Math.max(8, state.registeredDevices.length + 1),
       ordered: false,
       maxRetransmits: 0,
     })

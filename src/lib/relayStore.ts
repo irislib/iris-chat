@@ -84,13 +84,24 @@ function saveShowConnectivity(show: boolean): void {
 function createRelayStore() {
   const initialPolicy = loadRelays()
   const initialRelays = initialPolicy.relays
-  const { subscribe, update, set } = writable<RelayState>({
+  let currentState: RelayState = {
     relays: initialRelays,
     defaults: initialPolicy.defaults,
     statuses: new Map([...initialRelays].map(url => [url, 'disconnected' as RelayStatus])),
     connectedCount: 0,
     showConnectivity: loadShowConnectivity(),
-  })
+  }
+  const { subscribe, set } = writable<RelayState>(currentState)
+  const commit = (next: RelayState) => {
+    currentState = next
+    set(next)
+  }
+  const update = (updater: (state: RelayState) => RelayState) => {
+    const next = updater(currentState)
+    if (next !== currentState) {
+      commit(next)
+    }
+  }
 
   return {
     subscribe,
@@ -148,39 +159,48 @@ function createRelayStore() {
     },
 
     updateStatuses(nostrClient: NostrClient) {
-      update(state => {
-        const newStatuses = new Map<string, RelayStatus>()
-        let connected = 0
+      const state = currentState
+      const newStatuses = new Map<string, RelayStatus>()
+      let connected = 0
 
-        // Normalize configured relay URLs for comparison
-        const normalizedConfigured = new Map<string, string>()
-        for (const url of state.relays) {
-          normalizedConfigured.set(normalizeRelayUrl(url), url)
-          newStatuses.set(url, 'disconnected')
+      // Normalize configured relay URLs for comparison
+      const normalizedConfigured = new Map<string, string>()
+      for (const url of state.relays) {
+        normalizedConfigured.set(normalizeRelayUrl(url), url)
+        newStatuses.set(url, 'disconnected')
+      }
+
+      // Update from pool - iterate over actual connected relays
+      for (const relay of nostrClient.runtime.getRelayStats()) {
+        const normalizedUrl = normalizeRelayUrl(relay.url)
+        const configuredUrl = normalizedConfigured.get(normalizedUrl)
+        if (!configuredUrl) continue
+
+        // Read the shared runtime connection state.
+        if (relay.connected) {
+          newStatuses.set(configuredUrl, 'connected')
+          connected++
+        } else {
+          newStatuses.set(configuredUrl, 'disconnected')
         }
+      }
 
-        // Update from pool - iterate over actual connected relays
-        for (const relay of nostrClient.runtime.getRelayStats()) {
-          const normalizedUrl = normalizeRelayUrl(relay.url)
-          const configuredUrl = normalizedConfigured.get(normalizedUrl)
-          if (!configuredUrl) continue
-
-          // Read the shared runtime connection state.
-          if (relay.connected) {
-            newStatuses.set(configuredUrl, 'connected')
-            connected++
-
-          } else {
-            newStatuses.set(configuredUrl, 'disconnected')
+      let changed = connected !== state.connectedCount || newStatuses.size !== state.statuses.size
+      if (!changed) {
+        for (const [url, status] of newStatuses) {
+          if (state.statuses.get(url) !== status) {
+            changed = true
+            break
           }
         }
+      }
+      if (!changed) return
 
-        return { ...state, statuses: newStatuses, connectedCount: connected }
-      })
+      commit({ ...state, statuses: newStatuses, connectedCount: connected })
     },
 
     getState(): RelayState {
-      return get({ subscribe })
+      return currentState
     },
   }
 }

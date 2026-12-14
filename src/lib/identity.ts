@@ -61,21 +61,67 @@ const client = new NostrClient({
 
 export const nostrClient = writable<NostrClient>(client)
 
-// Start relay status polling
+// Start relay status polling (visibility-gated, deduped inside relayStore)
 function initRelayTracking() {
-  // Poll immediately
   relayStore.updateStatuses(client)
+  if (typeof document === 'undefined') return
 
-  // Fast polling for first 5 seconds
-  let pollCount = 0
-  const fastPoll = setInterval(() => {
-    pollCount++
+  let fastPoll: ReturnType<typeof setInterval> | null = null
+  let regularPoll: ReturnType<typeof setInterval> | null = null
+
+  const stopPolling = () => {
+    if (fastPoll) {
+      clearInterval(fastPoll)
+      fastPoll = null
+    }
+    if (regularPoll) {
+      clearInterval(regularPoll)
+      regularPoll = null
+    }
+  }
+
+  const isHidden = () => typeof document === 'undefined' || document.hidden
+
+  const startRegularPolling = () => {
+    if (isHidden() || regularPoll) return
+    regularPoll = setInterval(() => {
+      if (isHidden()) {
+        stopPolling()
+        return
+      }
+      relayStore.updateStatuses(client)
+    }, 5000)
+  }
+
+  // Fast polling for up to 5 seconds while visible until relays connect
+  if (!isHidden()) {
+    let pollCount = 0
+    fastPoll = setInterval(() => {
+      pollCount++
+      if (isHidden()) {
+        stopPolling()
+        return
+      }
+      relayStore.updateStatuses(client)
+      const state = relayStore.getState()
+      if (pollCount >= 25 || (state.relays.size > 0 && state.connectedCount >= state.relays.size)) {
+        if (fastPoll) {
+          clearInterval(fastPoll)
+          fastPoll = null
+        }
+      }
+    }, 200)
+    startRegularPolling()
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (isHidden()) {
+      stopPolling()
+      return
+    }
     relayStore.updateStatuses(client)
-    if (pollCount >= 25) clearInterval(fastPoll)
-  }, 200)
-
-  // Regular polling
-  setInterval(() => relayStore.updateStatuses(client), 2000)
+    startRegularPolling()
+  })
 }
 
 initRelayTracking()
@@ -87,6 +133,7 @@ relayStore.subscribe(state => {
   const policy = JSON.stringify([publicRelays, privateRelays])
   if (previousPolicy === policy) return
   client.setRelays(publicRelays, privateRelays)
+  relayStore.updateStatuses(client)
   previousPolicy = policy
 })
 
