@@ -1158,6 +1158,19 @@ async function ensureManagerChat(
   if (existing) return existing
 
   const storedMessages = await getMessagesForSession(recipientPubkey)
+  const alreadyCreated = get(chats).get(recipientPubkey)
+  if (alreadyCreated) {
+    if (!options.bootstrapOnly && alreadyCreated.bootstrapOnly) {
+      const promoted: ChatSession = { ...alreadyCreated, bootstrapOnly: undefined }
+      chats.update((c) => {
+        c.set(promoted.id, promoted)
+        return c
+      })
+      await saveSessionToStorage(promoted)
+      return promoted
+    }
+    return alreadyCreated
+  }
   const messages: ChatMessage[] = storedMessages
     .filter(message => !!message.content.trim() || message.deletedAt !== undefined || !!message.call)
     .map((m) => storedMessageToChatMessage(m, { directFile: true, callHistory: true }))
@@ -1397,23 +1410,24 @@ export async function handleManagerEvent(
   }
   // The authenticated invite bootstrap is sufficient; waiting for a visible
   // text message also stranded the QR screen and file-first conversations.
-  if (acceptedLocalInvite) {
-    acceptChat(chatId)
-    policyCtx = getMessageRequestPolicyContext()
-  }
-  const shouldIgnore = shouldIgnoreIncomingEvent(
+  const isBootstrapOnly = !existing && (rumor.kind !== CHAT_MESSAGE_KIND || !rumor.content.trim())
+  const shouldIgnore = !acceptedLocalInvite && shouldIgnoreIncomingEvent(
     existing || { recipientPubkey: chatId, messages: [] },
     isFromSelf,
     policyCtx
   )
   if (shouldIgnore) return
 
-  const chatSession = await ensureManagerChat(chatId, { bootstrapOnly: !existing && (rumor.kind !== CHAT_MESSAGE_KIND || !rumor.content.trim()) })
+  const chatSession = await ensureManagerChat(chatId, { bootstrapOnly: isBootstrapOnly })
   if (groupInviteConnections.has(chatId) && chatSession.bootstrapOnly && !chatSession.messages.length) {
     await markGroupInviteConnection(chatId)
     return
   }
-  if (acceptedLocalInvite) triggerAutoOpen(chatSession)
+  if (acceptedLocalInvite) {
+    acceptChat(chatId)
+    policyCtx = getMessageRequestPolicyContext()
+    triggerAutoOpen(chatSession)
+  }
 
   const isEmptyChat = (existing ? existing.messages.length : chatSession.messages.length) === 0
   const isFirstInboundMessage =

@@ -74,6 +74,7 @@ export async function requestGroupJoin(record: InviteRecord): Promise<string> {
     throw new Error('Could not verify group invite issuer.')
   }
   if (getPubkey() !== owner) throw new Error('Account changed')
+  await markGroupInviteConnection(record.invite.owner)
   await db.sessionManager.put({ key: pendingKey(owner, record.groupId), value: record })
   await sendJoinRequest(record)
   return record.groupId
@@ -107,6 +108,7 @@ export async function receiveGroupInviteControl(rumor: Rumor, meta?: OnEventMeta
   if (rumor.kind === GROUP_JOIN_RESULT_KIND) {
     const pending = (await db.sessionManager.get(pendingKey(owner, payload.groupId)))?.value as InviteRecord | undefined
     if (!pending || pending.invite.version !== 2 || pending.invite.owner !== peer || pending.token !== payload.token || pending.invite.inviter !== meta?.senderDevicePubkey) return
+    await markGroupInviteConnection(peer)
     const labels: Record<string, string> = { added: 'Joining group…', 'already-member': 'Joining group…',
       unavailable: 'This invite is no longer available.', expired: 'This invite has expired.', full: 'This invite has reached its use limit.', used: 'This invite has already been used.' }
     if (typeof payload.status === 'string' && Object.hasOwn(labels, payload.status)) groupJoinStatus.update(s => ({ ...s, [payload.groupId]: labels[payload.status!] }))
