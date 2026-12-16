@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { privateBlockedContacts } from '../lib/privateBlockProjection'
   import { pinnedChatIds } from '../lib/chatPinStore'
   import { identity } from '../lib/identity'
   import { chats, deleteChat, type ChatSession } from '../lib/chat'
@@ -38,10 +39,12 @@
     receiveMessageRequests: $messageRequestSettings.receiveMessageRequests,
   }))
 
+  let blockedSet = $derived($identity?.pubkey ? $privateBlockedContacts.get($identity.pubkey) : undefined)
+
   let requestCount = $derived.by(() => {
     let count = 0
     for (const chat of $chats.values()) {
-      if (policyCtx.rejectedChats?.[chat.recipientPubkey]) continue
+      if (policyCtx.rejectedChats?.[chat.recipientPubkey] || blockedSet?.has(chat.recipientPubkey)) continue
       if (isMessageRequestChat(chat, policyCtx)) count += 1
     }
     return count
@@ -57,7 +60,9 @@
 
     for (const chat of $chats.values()) {
       if (policyCtx.rejectedChats?.[chat.recipientPubkey]) continue
+      const isBlocked = !!blockedSet?.has(chat.recipientPubkey)
       const isRequest = isMessageRequestChat(chat, policyCtx)
+      if (isBlocked && (isRequest || chat.messages.length === 0)) continue
       if (activeTab === 'all' && isRequest) continue
       if (activeTab === 'requests' && !isRequest) continue
       const lastTime = chat.messages[chat.messages.length - 1]?.timestamp || 0

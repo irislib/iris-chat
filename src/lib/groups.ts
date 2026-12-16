@@ -4,7 +4,8 @@ import { restoreStoredRequestAcceptances, restoreOwnReactionAcceptance } from '.
 import { saveAuthorizationEvent } from './authorizationSync'
 import { saveProcessedEvent } from './storage'
 import { sendOwnReadState, applyOwnReadTag } from './privateStateControl'
-import { privateHistoryAllowed } from './privateStateStore'
+import { privateHistoryAllowed, isPrivatelyBlocked } from './privateStateStore'
+import { blockedContacts } from './privateBlockProjection'
 import { MESSAGE_EDIT_KIND, MESSAGE_DELETE_KIND, buildMessageMutation, captureMessageMutation, sendMessageMutation, editableMessage } from './messageMutations'
 import {
   chatMessageToStoredMessage,
@@ -870,7 +871,12 @@ async function processGroupEvent(
   const outerEventId = getOuterEventId(outerEvent)
 
   const owner = getPubkey()
-  if (owner && !await privateHistoryAllowed(owner, senderPubkey, rumor.created_at)) return
+  if (
+    owner &&
+    senderPubkey !== owner &&
+    ((typeof isPrivatelyBlocked === 'function' && await isPrivatelyBlocked(owner, senderPubkey)) ||
+      !await privateHistoryAllowed(owner, senderPubkey, rumor.created_at))
+  ) return
   if (owner && senderPubkey === owner && rumor.kind === RECEIPT_KIND) await applyOwnReadTag(owner, `group:${groupId}`, rumor)
   const groupExists = get(groups).has(groupId)
 
@@ -990,7 +996,18 @@ async function handleGroupMessage(
   }
 
   if (!myPubkey) return
+  if (
+    !isOwnOwnerMessage &&
+    ((typeof isPrivatelyBlocked === 'function' && await isPrivatelyBlocked(myPubkey, senderPubkey)) ||
+      !await privateHistoryAllowed(myPubkey, senderPubkey, rumor.created_at))
+  ) return
   const committed = await persistMessageWithReactions(myPubkey, { ...message, sessionId: `group:${groupId}` })
+  if (
+    !isOwnOwnerMessage &&
+    ((typeof isPrivatelyBlocked === 'function' && await isPrivatelyBlocked(myPubkey, senderPubkey)) ||
+      blockedContacts(myPubkey).has(senderPubkey) ||
+      !await privateHistoryAllowed(myPubkey, senderPubkey, rumor.created_at))
+  ) return
   Object.assign(message, committed)
   if (outerEventId) await saveProcessedEvent({id:outerEventId,messageId:rumor.id,author:senderPubkey,
     createdAtSecs:rumor.created_at,kind:rumor.kind,chatId:`group:${groupId}`,content:rumor.content,isSelfMessage:isOwnOwnerMessage,timestamp:Date.now()})

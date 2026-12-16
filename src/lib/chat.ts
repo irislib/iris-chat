@@ -235,6 +235,11 @@ function canonicalizeManagerChatAlias(chatId: string, canonicalId: string): void
     return
   }
 
+  const normalizedAliasMessages = aliasChat.messages.map((message) =>
+    !message.isMine && (!message.senderPubkey || message.senderPubkey === chatId)
+      ? { ...message, senderPubkey: canonicalId }
+      : message
+  )
   const canonicalChat = currentChats.get(canonicalId)
   const mergedChat: ChatSession = canonicalChat
     ? {
@@ -242,7 +247,7 @@ function canonicalizeManagerChatAlias(chatId: string, canonicalId: string): void
         recipientPubkey: canonicalId,
         messages: mergeChatMessages([
           ...canonicalChat.messages,
-          ...aliasChat.messages,
+          ...normalizedAliasMessages,
         ]),
         inviteId: canonicalChat.inviteId ?? aliasChat.inviteId,
         inviteLabel: canonicalChat.inviteLabel ?? aliasChat.inviteLabel,
@@ -251,7 +256,7 @@ function canonicalizeManagerChatAlias(chatId: string, canonicalId: string): void
         ...aliasChat,
         id: canonicalId,
         recipientPubkey: canonicalId,
-        messages: mergeChatMessages(aliasChat.messages),
+        messages: mergeChatMessages(normalizedAliasMessages),
       }
 
   chats.update((chatMap) => {
@@ -272,7 +277,13 @@ function canonicalizeManagerChatAlias(chatId: string, canonicalId: string): void
     currentChat.set(mergedChat)
   }
 
-  void persistCanonicalizedChat(chatId, mergedChat)
+  void persistCanonicalizedChat(chatId, mergedChat).then(() => {
+    const owner = getPubkey()
+    if (!owner) return
+    void import('./privateStateView')
+      .then(({ refreshPrivateStateView }) => refreshPrivateStateView(owner, () => getPubkey() === owner))
+      .catch(() => {})
+  })
 }
 
 function shouldSkipSelfCanonicalization(
@@ -1360,7 +1371,16 @@ export async function handleManagerEvent(
     meta
   )
 
-  if (!isFromSelf && (await isPrivatelyBlocked(myPubkey, chatId) || !await privateHistoryAllowed(myPubkey, chatId, rumor.created_at))) return
+  if (!isFromSelf) {
+    const remoteAuthors = new Set(
+      [chatId, resolvedFromPubkey, effectiveFromPubkey, fromPubkey].filter(
+        (key): key is string => !!key && key !== myPubkey
+      )
+    )
+    for (const author of remoteAuthors) {
+      if (await isPrivatelyBlocked(myPubkey, author) || !await privateHistoryAllowed(myPubkey, author, rumor.created_at)) return
+    }
+  }
 
   let policyCtx = getMessageRequestPolicyContext()
   const existing = get(chats).get(chatId)
@@ -1637,8 +1657,10 @@ async function handleIncomingRumor(
   }
 
   if (!myPubkey) return
+  if (!isMine && (await isPrivatelyBlocked(myPubkey, sessionId) || !await privateHistoryAllowed(myPubkey, sessionId, rumor.created_at))) return
   const { directTransferId: _transfer, ...storedIncoming } = message
   const committed = await persistMessageWithReactions(myPubkey, { ...storedIncoming, sessionId })
+  if (!isMine && (await isPrivatelyBlocked(myPubkey, sessionId) || !await privateHistoryAllowed(myPubkey, sessionId, rumor.created_at))) return
   Object.assign(message, committed, { directTransferId: committed.deletedAt !== undefined ? undefined : message.directTransferId })
   saveProcessedRumor(message.content)
 

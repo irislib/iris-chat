@@ -535,6 +535,24 @@ export async function applyDeviceSyncSnapshot(
 
   if (packet.privateDeviceLabelsV2?.length) await mergePrivateDeviceLabels(ownerPubkey, packet.privateDeviceLabelsV2)
 
+  const privateStateMod = await import('./privateStateStore')
+  const loadBlockedMap = optionalModuleExport<typeof privateStateMod.loadBlockedIntervalsMap>(privateStateMod, 'loadBlockedIntervalsMap')
+  const isTsBlocked = optionalModuleExport<typeof privateStateMod.isTimestampBlocked>(privateStateMod, 'isTimestampBlocked')
+  const fallbackHistoryAllowed = optionalModuleExport<typeof privateStateMod.privateHistoryAllowed>(privateStateMod, 'privateHistoryAllowed')
+  const blockedMap = typeof loadBlockedMap === 'function' && typeof isTsBlocked === 'function'
+    ? await loadBlockedMap(ownerPubkey)
+    : undefined
+  const historyAllowed = async (author: string, createdAtSecs: number): Promise<boolean> => {
+    if (author === ownerPubkey) return true
+    if (blockedMap && typeof isTsBlocked === 'function') {
+      return !isTsBlocked(blockedMap.get(author), createdAtSecs)
+    }
+    if (typeof fallbackHistoryAllowed === 'function') {
+      return fallbackHistoryAllowed(ownerPubkey, author, createdAtSecs)
+    }
+    return true
+  }
+
   const chatsToAdd: ChatSession[] = []
   const chatsCreated = new Set<string>()
   for (const chat of additions.chats) {
@@ -542,6 +560,7 @@ export async function applyDeviceSyncSnapshot(
     // Native includes group read-state rows here; groups have their own store.
     if (chat.id.startsWith('group:')) continue
     if (await isHistoryChatDeleted(chat.id, chat.updatedAt)) continue
+    if (!await historyAllowed(chat.id, chat.updatedAt)) continue
     const session: ChatSession = {
       id: chat.id,
       recipientPubkey: chat.id,
@@ -639,6 +658,7 @@ export async function applyDeviceSyncSnapshot(
     if (isGroup) {
       if (!group?.members.includes(ownerPubkey) || !group.members.includes(message.author)) continue
     } else if (message.author !== ownerPubkey && message.author !== message.chatId) continue
+    if (!isMine && !await historyAllowed(message.author, message.createdAt)) continue
     const allowedAuthors = new Set(isGroup ? group?.members : [ownerPubkey, message.chatId])
     eligibleMessages.push({
       message,

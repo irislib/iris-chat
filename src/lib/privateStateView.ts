@@ -71,7 +71,10 @@ export async function refreshPrivateStateView(owner: string, authorized: () => b
       const createdSecs = Math.floor(row.timestamp / 1000)
       if (!row.isMine) {
         const author = row.senderPubkey ?? chatId
-        if (author !== owner && isTimestampBlocked(intervalsByAuthor.get(author), createdSecs)) {
+        if (
+          (author !== owner && isTimestampBlocked(intervalsByAuthor.get(author), createdSecs)) ||
+          (!chatId.startsWith('group:') && chatId !== owner && isTimestampBlocked(intervalsByAuthor.get(chatId), createdSecs))
+        ) {
           changed = true
           continue
         }

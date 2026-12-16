@@ -70,10 +70,17 @@ export async function savePrivateStateEvent(owner: string, event: PrivateEvent, 
   if (authorized() && event.kind === 10455) await projectNameApproval(owner, (privateEventState(event) as NameApproval).contact)
   if (authorized() && event.kind === 10454) {
     const next = new Set(blockedContacts(owner))
-    if (await isPrivatelyBlocked(owner, target)) next.add(target); else next.delete(target)
+    const nowBlocked = await isPrivatelyBlocked(owner, target)
+    if (nowBlocked) next.add(target); else next.delete(target)
     if (authorized()) {
       replaceBlockedContacts(owner, next)
       directPublicationCanceler?.(owner, target)
+      if (nowBlocked) {
+        void import('./typingState').then(({ clearRemoteTyping }) => clearRemoteTyping(target)).catch(() => {})
+      }
+      void import('./privateStateView')
+        .then(({ refreshPrivateStateView }) => refreshPrivateStateView(owner, authorized))
+        .catch(() => {})
     }
   }
   if (inserted) changed(owner)
@@ -215,7 +222,10 @@ export async function projectSessionMessages(owner: string, sessionId: string, r
     const createdSecs = Math.floor(row.timestamp / 1000)
     if (!row.isMine) {
       const author = row.senderPubkey ?? sessionId
-      if (author !== owner && isTimestampBlocked(intervalsByAuthor.get(author), createdSecs)) continue
+      if (
+        (author !== owner && isTimestampBlocked(intervalsByAuthor.get(author), createdSecs)) ||
+        (!sessionId.startsWith('group:') && sessionId !== owner && isTimestampBlocked(intervalsByAuthor.get(sessionId), createdSecs))
+      ) continue
     }
     if (!row.isMine && !row.call && row.status !== 'seen' && pendingReads?.get(row.id)?.createdAtSecs === createdSecs) {
       filtered.push({ ...row, status: 'seen' })

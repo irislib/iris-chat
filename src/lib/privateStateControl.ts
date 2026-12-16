@@ -42,12 +42,12 @@ export async function retryPrivateStateControls(owner: string): Promise<void> {
     after = rows.at(-1)!.key
   }
 }
-async function writePrivateEvent(owner: string, target: string, kind: 10454 | 10455, content: Record<string, unknown>): Promise<void> {
+async function writePrivateEvent(owner: string, target: string, kind: 10454 | 10455, content: Record<string, unknown>, createdAt = Math.floor(Date.now() / 1000)): Promise<void> {
   if (getPubkey() !== owner) throw new Error('Account changed')
   const runtime = await waitForNdrRuntime()
   const pubkey = runtime.getState().currentDevicePubkey
   if (!pubkey || getPubkey() !== owner || runtime.getState().ownerPubkey !== owner) throw new Error('Device changed')
-  const event = buildPrivateEvent({ pubkey, kind, created_at: Math.floor(Date.now() / 1000), content: JSON.stringify(content),
+  const event = buildPrivateEvent({ pubkey, kind, created_at: createdAt, content: JSON.stringify(content),
     tags: [['p', owner], ['d', `iris:${kind === 10454 ? 'block' : 'name-approval'}:${target}`]] })
   if (privateEventState(event)?.owner !== owner) throw new Error('Invalid private update')
   await db.transaction('rw', db.sessionManager, async () => {
@@ -71,8 +71,14 @@ export async function setPrivateBlock(owner: string, target: string, blocked: bo
   await navigator.locks.request(`private-block:${owner}:${target}`, async () => {
     const previous = (await contactPrivateEvents(owner, target, 10454)).at(-1)
     const state = previous && privateEventState(previous) as BlockState | undefined
+    let now = Math.max(Math.floor(Date.now() / 1000), previous?.created_at ?? 0)
+    if (blocked && !state?.blocked) {
+      const { chats } = await import('./chat')
+      const hasSameSecondIncoming = get(chats).get(target)?.messages.some(m => !m.isMine && Math.floor(m.timestamp / 1000) === now) ?? false
+      if (hasSameSecondIncoming) now += 1
+    }
     await writePrivateEvent(owner, target, 10454, { v: 1, owner, target, blocked, revision: (state?.revision ?? 0) + 1,
-      blockedSince: blocked ? state?.blocked ? state.blockedSince : Math.floor(Date.now() / 1000) : state?.blockedSince ?? null, deletedAt: 0 })
+      blockedSince: blocked ? state?.blocked ? state.blockedSince : now : state?.blockedSince ?? null, deletedAt: 0 }, now)
   })
 }
 export async function receivePrivateStateControl(rumor: Rumor, meta?: OnEventMeta): Promise<void> {
