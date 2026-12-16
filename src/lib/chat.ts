@@ -781,7 +781,7 @@ function routeInviteUrl(inviteUrl: string): string {
   return url.toString()
 }
 
-function parseInviteHash(hash: string): ChatInvite | null {
+export function parseInviteHash(hash: string): ChatInvite | null {
   let raw = hash.startsWith('#') ? hash.slice(1) : hash
   // Some environments/libraries produce hashes like "#/npub..." (hash-routing style).
   raw = raw.replace(/^\/+/, '')
@@ -896,6 +896,27 @@ export function parseInviteFromHash(): ChatInvite | null {
   const hash = window.location.hash || window.location.pathname
   if (!hash || hash.length < 2) return null
   return parseInviteHash(hash)
+}
+
+export function currentInviteHash(): string {
+  const hash = window.location.hash || window.location.pathname
+  if (!hash || hash.length < 2) return ''
+  return parseInviteHash(hash) ? hash : ''
+}
+
+export function parseInAppInviteLink(href: string, currentOrigin = window.location.origin): ChatInvite | null {
+  try {
+    const url = new URL(href, currentOrigin)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    if (url.origin !== currentOrigin && url.origin !== 'https://chat.iris.to') return null
+    const raw = url.hash || url.pathname
+    if (!raw || raw.length < 2) return null
+    const invite = parseInviteHash(raw)
+    if (!invite || isLinkInvite(invite)) return null
+    return invite
+  } catch {
+    return null
+  }
 }
 
 // Parse invite from a pasted URL

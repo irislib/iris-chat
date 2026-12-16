@@ -7,6 +7,41 @@ export const NATIVE_APP_STORE_URL = 'https://apps.apple.com/app/iris-chat/id6785
 
 export type NativeAppPlatform = 'iPhone' | 'iPad' | 'Android' | 'Mac' | 'Windows' | 'Linux'
 export type NativeAppDownload = { href: string; detail?: string }
+export type NativeAppSuggestionChoice = 'seen' | 'dismissed' | 'opened' | null
+
+export function isStandaloneDisplayMode(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
+}
+
+export function readNativeAppSuggestionChoice(): NativeAppSuggestionChoice {
+  try {
+    const choice = localStorage.getItem(NATIVE_APP_SUGGESTION_KEY)
+    if (choice === 'seen' || choice === 'dismissed' || choice === 'opened') return choice
+  } catch { /* Keep onboarding usable. */ }
+  return null
+}
+
+export function shouldOfferNativeApp({
+  platform,
+  excluded = false,
+  welcome = false,
+  entryHref = null,
+  standalone = false,
+  choice = null,
+}: {
+  platform: NativeAppPlatform | null
+  excluded?: boolean
+  welcome?: boolean
+  entryHref?: string | null
+  standalone?: boolean
+  choice?: NativeAppSuggestionChoice
+}): boolean {
+  if (!platform || excluded || (!welcome && !entryHref) || standalone) return false
+  if (choice === 'dismissed' || (choice === 'opened' && !entryHref)) return false
+  return true
+}
 
 type ReleaseDownloadPlatform = Exclude<NativeAppPlatform, 'iPhone' | 'iPad'>
 const releaseTargets: Record<ReleaseDownloadPlatform, {

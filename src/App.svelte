@@ -13,14 +13,26 @@
   import ProfileView from './components/ProfileView.svelte'
   import NotificationPrompt from './components/NotificationPrompt.svelte'
   import InstallPrompt from './components/InstallPrompt.svelte'
-  import { nativeAppChatHref } from './lib/nativeApp'
+  import {
+    nativeAppChatHref,
+    nativeAppPlatform,
+    isStandaloneDisplayMode,
+    readNativeAppSuggestionChoice,
+    shouldOfferNativeApp,
+  } from './lib/nativeApp'
+  import {
+    TAB_CHANNEL_NAME,
+    createTabInviteReceiver,
+    handoffInviteToActiveTab,
+    inAppInviteRequest,
+  } from './lib/tabInviteHandoff'
   import { identity, autoLogin, logout, nostrClient } from './lib/identity'
   import { notificationTarget, notificationFromHash, resolveNotificationTarget, type NotificationTarget } from './lib/notificationNavigation'
   import { clearDrafts } from './lib/drafts'
   import { clearMessageRequestDecisions } from './lib/messageRequests'
   import { expirationStore } from './lib/expirationStore'
   import { closeMediaModal } from './lib/mediaModal'
-  import { acceptInvite, parseInviteFromHash, isLinkInvite, currentChat, leaveChat, loadChatsFromStorage, clearChatData, chats, loadAndMonitorInvites, setInviteAcceptedCallback, initNdrRuntimeEvents, ingestPushNostrEvent, drainPendingPushNostrEvents } from './lib/chat'
+  import { acceptInvite, parseInviteFromHash, parseInviteHash, currentInviteHash, parseInAppInviteLink, isLinkInvite, currentChat, leaveChat, loadChatsFromStorage, clearChatData, chats, loadAndMonitorInvites, setInviteAcceptedCallback, initNdrRuntimeEvents, ingestPushNostrEvent, drainPendingPushNostrEvents } from './lib/chat'
   import { startMessageExpirationCleanup, stopMessageExpirationCleanup } from './lib/messageExpirationCleanup'
   import { syncDisappearingMessagesToNdrRuntime } from './lib/disappearingMessages'
   import type { ChatSession, ChatInvite } from './lib/chat'
@@ -75,11 +87,26 @@
   let loggedIn = $state(false)
   let loginView = $state<{ focusName: () => Promise<void> }>()
   let pendingInvite = $state<ChatInvite | null>(parseInviteFromHash())
+  let pendingInviteHash = $state(currentInviteHash())
+  let handedOffInvite = $state<ChatInvite | null>(null)
   let inviteTitle = $state('')
   let groupInviteEntry = $state(false)
+  let installPromptBlocking = $state(false)
+  let inviteHandoffState = $state<'idle' | 'sending' | 'opened' | 'opened-login' | 'failed'>('idle')
+  let handoffController: AbortController | null = null
+  let handoffAttempt = 0
+  let titleInvite = $derived(pendingInvite ?? handedOffInvite)
   $effect(() => {
-    const invite = pendingInvite
-    if (!invite || loggedIn) return
+    const invite = titleInvite
+    if (!invite || (loggedIn && !installPromptBlocking)) {
+      if (!invite) {
+        groupInviteEntry = false
+        inviteTitle = ''
+      }
+      return
+    }
+    groupInviteEntry = false
+    inviteTitle = ''
     let cancelled = false
     void resolvePrivateInvite(invite).then(record => {
       if (cancelled || !record) return
@@ -103,18 +130,76 @@
   let ownershipUnavailable = $state(false)
   let pendingNotification = $state<NotificationTarget | null>(notificationFromHash(window.location.hash))
 
+  function finishInitializing() {
+    installPromptBlocking = !ownershipUnavailable && shouldOfferNativeApp({
+      platform: nativeAppPlatform(navigator.userAgent, navigator.maxTouchPoints),
+      excluded: nativeEntryIsDeviceLink,
+      welcome: !loggedIn && !duplicateTab,
+      entryHref: nativeEntryHref,
+      standalone: isStandaloneDisplayMode(),
+      choice: readNativeAppSuggestionChoice(),
+    })
+    initializing = false
+  }
+
+  function handleInstallPromptDismiss() {
+    installPromptBlocking = false
+    void loginView?.focusName()
+  }
+
   // Consume links at the router, including hash-only navigation from an open
   // chat. Keep a failed invite in memory for Retry, never in browser history.
   $effect(() => {
-    if (!loggedIn || initializing || !pendingInvite || isLinkInvite(pendingInvite)) return
+    if (!loggedIn || initializing || duplicateTab || installPromptBlocking || !pendingInvite || isLinkInvite(pendingInvite)) return
     const invite = pendingInvite
     pendingInvite = null
+    pendingInviteHash = ''
     void joinFromAddress(invite)
   })
+
+  // Hand off chat/group invites opened in a second tab to the active owner tab.
+  $effect(() => {
+    if (!duplicateTab || initializing || installPromptBlocking || !pendingInvite || isLinkInvite(pendingInvite)) return
+    const invite = pendingInvite
+    const rawHash = pendingInviteHash || currentInviteHash()
+    pendingInvite = null
+    pendingInviteHash = ''
+    if (!rawHash) return
+    void handoffDuplicateTabInvite(invite, rawHash)
+  })
+
+  $effect(() => {
+    const invite = $inAppInviteRequest
+    if (!invite) return
+    inAppInviteRequest.set(null)
+    if (loggedIn && !initializing && !duplicateTab && !isLinkInvite(invite)) {
+      pendingInvite = invite
+      pendingInviteHash = ''
+    }
+  })
+
+  async function handoffDuplicateTabInvite(invite: ChatInvite, rawHash: string) {
+    handoffController?.abort()
+    const controller = new AbortController()
+    handoffController = controller
+    const attempt = ++handoffAttempt
+    handedOffInvite = invite
+    inviteHandoffState = 'sending'
+    const result = await handoffInviteToActiveTab(rawHash, { signal: controller.signal })
+    if (attempt !== handoffAttempt || controller.signal.aborted) return
+    if (result.handedOff) {
+      clearNativeEntry()
+      if (window.location.hash) setHashSilently('')
+      inviteHandoffState = result.needsLogin ? 'opened-login' : 'opened'
+    } else {
+      inviteHandoffState = 'failed'
+    }
+  }
 
   async function joinFromAddress(invite: ChatInvite) {
     const attempt = ++joinAttempt
     const owner = get(identity)?.pubkey
+    closeMediaModal()
     joiningInvite = true
     joinError = ''
     setHashSilently('')
@@ -126,7 +211,10 @@
     try {
       const record = await resolvePrivateInvite(invite)
       if (record?.type === 'group') {
-        const groupId = await requestGroupJoin(record)
+        const existingGroup = record.groupId && owner ? get(groups).get(record.groupId) : undefined
+        const groupId = existingGroup?.members.includes(owner!)
+          ? existingGroup.id
+          : await requestGroupJoin(record)
         if (attempt === joinAttempt && get(identity)?.pubkey === owner) handleSelectGroup(groupId)
         return
       }
@@ -263,6 +351,8 @@
     }
     window.addEventListener('hashchange', handleNotificationHash)
     let cleanup: (() => void) | undefined
+    let tabChannel: BroadcastChannel | undefined
+    let tabInviteReceiver: ReturnType<typeof createTabInviteReceiver> | undefined
     const stopFollowing = initFollowing()
     const stopPeopleGraph = initPeopleGraph()
     const stopCurrentDeviceRemovalLogout = onCurrentDeviceRemovedFromRoster(() => {
@@ -275,6 +365,7 @@
     }
 
     // Run async initialization
+    const initialLaunchUrl = window.location.href
     ;(async () => {
     // Acquire before auto-login can start any shared private runtime writes.
     let releaseUnstartedOwnership: (() => void) | null
@@ -282,12 +373,12 @@
       releaseUnstartedOwnership = await claimForegroundOwnership()
       if (!releaseUnstartedOwnership) {
         duplicateTab = true
-        initializing = false
+        finishInitializing()
         return
       }
     } catch {
       ownershipUnavailable = true
-      initializing = false
+      finishInitializing()
       return
     }
 
@@ -295,8 +386,24 @@
     // This probe is not the ownership authority between updated tabs. Never use
     // sessionStorage for document identity: duplicate tabs inherit its contents.
     const tabId = crypto.randomUUID()
-    const channel = new BroadcastChannel('iris-chat-tab')
+    const channel = new BroadcastChannel(TAB_CHANNEL_NAME)
+    tabChannel = channel
     let legacyProbeFinished = false
+    const inviteReceiver = createTabInviteReceiver({
+      tabId,
+      channel,
+      parseInvite: hash => {
+        const invite = parseInviteHash(hash)
+        return invite && !isLinkInvite(invite) ? invite : null
+      },
+      needsLogin: () => !loggedIn && !initializing,
+      onInvite: (invite, hash) => {
+        closeMediaModal()
+        pendingInvite = invite
+        pendingInviteHash = hash
+      },
+    })
+    tabInviteReceiver = inviteReceiver
     channel.onmessage = (e) => {
       if (e.data?.tabId === tabId) return // Ignore own messages
       if (e.data?.type === 'ping' && !duplicateTab) {
@@ -306,15 +413,44 @@
         // merely hide its UI while it continues writing in the background.
         if (legacyProbeFinished) { window.location.reload(); return }
         duplicateTab = true
-        initializing = false
+        inviteReceiver.abort()
+        finishInitializing()
+      } else {
+        inviteReceiver.handleMessage(e.data)
       }
     }
     channel.postMessage({ type: 'ping', tabId })
 
     // Retained only for migration from the legacy BroadcastChannel guard.
     await new Promise(r => setTimeout(r, 100))
-    if (duplicateTab) { releaseUnstartedOwnership(); return }
+    if (duplicateTab) {
+      inviteReceiver.abort()
+      channel.close()
+      releaseUnstartedOwnership()
+      return
+    }
     legacyProbeFinished = true
+    inviteReceiver.activate()
+
+    const launchQueue = (window as Window & {
+      launchQueue?: { setConsumer: (consumer: (params: { targetURL?: string }) => void) => void }
+    }).launchQueue
+    if (launchQueue && typeof launchQueue.setConsumer === 'function') {
+      let consumedInitialLaunch = false
+      launchQueue.setConsumer(params => {
+        if (!params?.targetURL) return
+        if (!consumedInitialLaunch && params.targetURL === initialLaunchUrl) {
+          consumedInitialLaunch = true
+          return
+        }
+        consumedInitialLaunch = true
+        const invite = parseInAppInviteLink(params.targetURL)
+        if (!invite) return
+        closeMediaModal()
+        pendingInvite = invite
+        pendingInviteHash = ''
+      })
+    }
 
     // Check for invite in URL hash (invite hashes start with #invite-)
     const hashInvite = parseInviteFromHash()
@@ -400,7 +536,7 @@
       }
     }
 
-    initializing = false
+    finishInitializing()
 
     // Track visibility changes to update service worker
     const handleVisibilityChange = () => {
@@ -421,11 +557,15 @@
       navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage)
       navigator.serviceWorker?.removeEventListener('message', handleGetOpenChat)
       stopFollowing()
+      stopPeopleGraph()
       stopCurrentDeviceRemovalLogout()
     }
     })()
 
     return () => {
+      handoffController?.abort()
+      tabInviteReceiver?.abort()
+      tabChannel?.close()
       void deviceSyncLifecycle?.dispose().catch(() => undefined)
       window.removeEventListener('hashchange', handleNotificationHash); cleanup?.()
     }
@@ -706,9 +846,17 @@
 </script>
 
 <svelte:window onhashchange={() => {
+  const nextInvite = parseInviteFromHash()
   nativeEntryHref = currentNativeEntryHref()
-  nativeEntryIsDeviceLink = isLinkInvite(parseInviteFromHash())
-  pendingInvite = parseInviteFromHash()
+  nativeEntryIsDeviceLink = isLinkInvite(nextInvite)
+  if (nativeEntryIsDeviceLink) installPromptBlocking = false
+  pendingInvite = nextInvite
+  pendingInviteHash = nextInvite ? currentInviteHash() : ''
+  if (duplicateTab && !nextInvite) {
+    handoffController?.abort()
+    handedOffInvite = null
+    inviteHandoffState = 'idle'
+  }
   const settingsRoute = parseSettingsRoute(window.location.hash)
   if (settingsRoute) {
     currentView = 'settings'
@@ -733,11 +881,34 @@
   {:else if duplicateTab}
     <div class="h-full flex flex-col items-center justify-center p-4">
       <div class="text-center flex flex-col items-center select-none">
-        <img src={`${import.meta.env.BASE_URL}iris-logo.png`} alt="Iris" class="w-16 h-16 mb-4 opacity-50" draggable="false" />
-        <h1 class="text-2xl font-bold text-gray-400 mb-4">Already open in another tab</h1>
-        <p class="text-gray-500 max-w-sm">
-          iris chat can only run in one tab at a time to keep your encrypted messages in sync.
-        </p>
+        {#if inviteHandoffState === 'sending'}
+          <div class="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <p role="status" class="text-gray-400">Opening in your iris chat tab…</p>
+        {:else if inviteHandoffState === 'opened' || inviteHandoffState === 'opened-login'}
+          <img src={`${import.meta.env.BASE_URL}iris-logo.png`} alt="Iris" class="w-16 h-16 mb-4" draggable="false" />
+          <h1 class="text-2xl font-bold text-white mb-3">Opened in your iris chat tab</h1>
+          {#if inviteTitle}
+            <p class="text-gray-300 mb-2">{inviteTitle}</p>
+          {/if}
+          <p class="text-gray-400 max-w-sm">
+            {inviteHandoffState === 'opened-login'
+              ? 'Switch to your open iris chat tab to sign in and continue.'
+              : 'Switch to your open iris chat tab to continue.'}
+          </p>
+        {:else if inviteHandoffState === 'failed'}
+          <img src={`${import.meta.env.BASE_URL}iris-logo.png`} alt="Iris" class="w-16 h-16 mb-4 opacity-50" draggable="false" />
+          <h1 class="text-2xl font-bold text-gray-400 mb-4">Already open in another tab</h1>
+          <p class="text-gray-500 max-w-sm mb-6">
+            Close the other iris chat tab and try again to open this invite.
+          </p>
+          <button class="btn-primary" onclick={() => window.location.reload()}>Try again</button>
+        {:else}
+          <img src={`${import.meta.env.BASE_URL}iris-logo.png`} alt="Iris" class="w-16 h-16 mb-4 opacity-50" draggable="false" />
+          <h1 class="text-2xl font-bold text-gray-400 mb-4">Already open in another tab</h1>
+          <p class="text-gray-500 max-w-sm">
+            iris chat can only run in one tab at a time to keep your encrypted messages in sync.
+          </p>
+        {/if}
       </div>
     </div>
   {:else if !loggedIn}
@@ -753,7 +924,13 @@
         {#if deviceRemovalNotice}
           <p role="status" class="mb-6 max-w-sm text-center text-gray-400">This device was removed. Its local data has been cleared.</p>
         {/if}
-        <LoginView bind:this={loginView} onlogin={handleLogin} {inviteTitle} groupInvite={groupInviteEntry} />
+        <LoginView
+          bind:this={loginView}
+          onlogin={handleLogin}
+          {inviteTitle}
+          groupInvite={groupInviteEntry}
+          hasInvite={!!pendingInvite && !isLinkInvite(pendingInvite)}
+        />
       </div>
     </div>
   {:else}
@@ -856,9 +1033,14 @@
 
 </main>
 
-{#if !initializing && !duplicateTab}
-  <InstallPrompt entryHref={nativeEntryHref} welcome={!loggedIn} excluded={nativeEntryIsDeviceLink} {inviteTitle}
-    ondismiss={() => { void loginView?.focusName() }} />
+{#if !initializing && !ownershipUnavailable && (!duplicateTab || nativeEntryHref)}
+  <InstallPrompt
+    entryHref={nativeEntryHref}
+    welcome={!loggedIn && !duplicateTab}
+    excluded={nativeEntryIsDeviceLink}
+    {inviteTitle}
+    ondismiss={handleInstallPromptDismiss}
+  />
 {/if}
 
 <CallView />

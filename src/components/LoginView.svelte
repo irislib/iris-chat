@@ -11,9 +11,10 @@
     onlogin: () => void
     inviteTitle?: string
     groupInvite?: boolean
+    hasInvite?: boolean
   }
 
-  let { onlogin, inviteTitle = '', groupInvite = false }: Props = $props()
+  let { onlogin, inviteTitle = '', groupInvite = false, hasInvite }: Props = $props()
 
   let displayName = $state('')
   let loading = $state(false)
@@ -26,7 +27,7 @@
   const supportsNip07 = hasNip07()
   const inviteFromUrl = parseInviteFromHash()
   const isLinkInviteInUrl = isLinkInvite(inviteFromUrl)
-  const hasInviteInUrl = !!inviteFromUrl && !isLinkInviteInUrl
+  let hasInviteInUrl = $derived(hasInvite ?? (!!inviteFromUrl && !isLinkInviteInUrl))
   let mode = $state<'login' | 'existing' | 'secret' | 'signer'>('login')
 
   export async function focusName() {

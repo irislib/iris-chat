@@ -4,7 +4,8 @@
   import { messageMarkdown } from '../lib/messageMarkdown'
   import { messageMentions, displayMentions } from '../lib/mentions'
   import { mentionNames } from '../lib/mentionNames'
-  import type { ChatMessage } from '../lib/chat'
+  import { parseInAppInviteLink, type ChatMessage } from '../lib/chat'
+  import { openInAppInvite } from '../lib/tabInviteHandoff'
   import { FILE_LINK_REGEX, safeDecodeFilename } from '../lib/hashtree'
   import { formatMessageTime } from '../lib/utils'
   import { openMediaModal } from '../lib/mediaModal'
@@ -239,15 +240,27 @@
     if (!(target instanceof HTMLElement) || !(current instanceof HTMLElement)) return
 
     const imageEl = target.closest('img')
-    if (!(imageEl instanceof HTMLImageElement)) return
-    if (!current.contains(imageEl)) return
+    if (imageEl instanceof HTMLImageElement && current.contains(imageEl)) {
+      const src = imageEl.currentSrc || imageEl.src
+      if (!src) return
 
-    const src = imageEl.currentSrc || imageEl.src
-    if (!src) return
+      event.preventDefault()
+      event.stopPropagation()
+      openMediaModal(src, getMarkdownImageName(src, imageEl.getAttribute('alt')), 'image')
+      return
+    }
+
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    const linkEl = target.closest('a')
+    if (!(linkEl instanceof HTMLAnchorElement) || !current.contains(linkEl)) return
+    const href = linkEl.getAttribute('href')
+    if (!href || href.startsWith('#profile-')) return
+    const invite = parseInAppInviteLink(linkEl.href)
+    if (!invite) return
 
     event.preventDefault()
     event.stopPropagation()
-    openMediaModal(src, getMarkdownImageName(src, imageEl.getAttribute('alt')), 'image')
+    openInAppInvite(invite)
   }
 
   function getBubbleClass(isOwn: boolean, isFirst: boolean, isLast: boolean): string {

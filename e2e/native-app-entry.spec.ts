@@ -349,3 +349,52 @@ test('choosing the browser preserves the shared chat without a download topbar a
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'About', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Get the native app', exact: true })).toHaveAttribute('href', downloads)
 })
+
+test('a shared invite link still offers Open Iris when another browser tab is already open', async ({ page, context }, info) => {
+  await context.addInitScript(({ key }) => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Macintosh Safari' })
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 0 })
+    if (!localStorage.getItem(key)) localStorage.setItem(key, 'opened')
+  }, { key: preferenceKey })
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Go', exact: true })).toBeVisible()
+  await expect(suggestion(page)).toHaveCount(0)
+
+  const second = await context.newPage()
+  await second.goto(`/${chatHash}`)
+  await expect(suggestion(second)).toBeVisible()
+  await expect(suggestion(second).getByRole('link', { name: 'Open Iris', exact: true }))
+    .toHaveAttribute('href', `irischat://chat.iris.to/${chatHash}`)
+  // The active tab must not consume the invite until the user chooses the browser.
+  await expect(page.getByRole('button', { name: 'Go', exact: true })).toBeVisible()
+  await second.screenshot({ path: `work/native-app-entry/${info.project.name}-duplicate-open-iris.png` })
+
+  await suggestion(second).getByRole('button', { name: 'Continue in browser', exact: true }).click()
+  await expect(suggestion(second)).toHaveCount(0)
+  await expect(second.getByRole('heading', { name: 'Opened in your iris chat tab' })).toBeVisible({ timeout: 10_000 })
+  expect(new URL(second.url()).hash).toBe('')
+  await expect(page.getByRole('button', { name: 'Join Chat', exact: true })).toBeVisible({ timeout: 10_000 })
+})
+
+test('signed-in shared entry keeps Open Iris available until the user chooses the browser', async ({ page }) => {
+  await platform(page, 'Macintosh Safari', 0)
+  await page.goto('/')
+  await suggestion(page).getByRole('button', { name: 'Continue in browser', exact: true }).click()
+  await page.getByRole('button', { name: 'Go', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'New Chat', exact: true })).toBeVisible()
+
+  await page.evaluate(key => localStorage.setItem(key, 'opened'), preferenceKey)
+  await page.goto('about:blank')
+  await page.goto(`/${chatHash}`)
+  await expect(suggestion(page)).toBeVisible()
+  await expect(suggestion(page).getByRole('link', { name: 'Open Iris', exact: true }))
+    .toHaveAttribute('href', `irischat://chat.iris.to/${chatHash}`)
+  await page.waitForTimeout(300)
+  await expect(suggestion(page).getByRole('link', { name: 'Open Iris', exact: true }))
+    .toHaveAttribute('href', `irischat://chat.iris.to/${chatHash}`)
+
+  await suggestion(page).getByRole('button', { name: 'Continue in browser', exact: true }).click()
+  await expect(suggestion(page)).toHaveCount(0)
+  await expect(page.getByPlaceholder('Type a message...')).toBeVisible({ timeout: 10_000 })
+  expect(new URL(page.url()).hash).toMatch(/^#chat-/)
+})

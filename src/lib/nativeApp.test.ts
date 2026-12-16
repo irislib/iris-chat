@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nativeAppPlatform, nativeAppChatHref, loadNativeAppDownload, NATIVE_APP_DOWNLOAD_URL,
+import { nativeAppPlatform, nativeAppChatHref, loadNativeAppDownload, shouldOfferNativeApp, NATIVE_APP_DOWNLOAD_URL,
   NATIVE_APP_RELEASE_BASE_URL, NATIVE_APP_RELEASE_MANIFEST_URL, NATIVE_APP_STORE_URL, type NativeAppPlatform } from './nativeApp'
 
 describe('native app suggestion', () => {
@@ -27,6 +27,17 @@ describe('native app suggestion', () => {
     expect(nativeAppChatHref(`https://chat.iris.to/${fragment}`)).toBe(`irischat://chat.iris.to/${fragment}`)
     expect(nativeAppChatHref(`http://127.0.0.1:4173/${fragment}`)).toBe(`irischat://chat.iris.to/${fragment}`)
     expect(NATIVE_APP_DOWNLOAD_URL).not.toContain('sharedSecret')
+  })
+
+  it('decides consistently when to offer the native app across welcome, invite, and duplicate-tab entry', () => {
+    const entryHref = 'irischat://chat.iris.to/#/nhash1example'
+    expect(shouldOfferNativeApp({ platform: 'Mac', welcome: true, choice: null })).toBe(true)
+    expect(shouldOfferNativeApp({ platform: 'Mac', welcome: false, entryHref, choice: 'opened' })).toBe(true)
+    expect(shouldOfferNativeApp({ platform: 'Mac', welcome: false, entryHref: null, choice: 'opened' })).toBe(false)
+    expect(shouldOfferNativeApp({ platform: 'Mac', welcome: false, entryHref, choice: 'dismissed' })).toBe(false)
+    expect(shouldOfferNativeApp({ platform: 'Mac', welcome: false, entryHref, excluded: true, choice: 'opened' })).toBe(false)
+    expect(shouldOfferNativeApp({ platform: 'Mac', welcome: false, entryHref, standalone: true, choice: 'opened' })).toBe(false)
+    expect(shouldOfferNativeApp({ platform: null, welcome: true, entryHref, choice: null })).toBe(false)
   })
 })
 

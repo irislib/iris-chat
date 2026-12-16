@@ -1,5 +1,6 @@
 import { test, expect, useTestRelay } from './fixtures'
 import type { Page } from '@playwright/test'
+import { nip19 } from 'nostr-tools'
 
 const blockedTitle = 'Already open in another tab'
 
@@ -156,4 +157,152 @@ test('parallel opens admit exactly one foreground tab', async ({ page, context }
     if (await tab.getByRole('heading', { name: blockedTitle }).isVisible()) return 'blocked'
     return 'loading'
   })), { timeout: 10_000 }).toEqual(expect.arrayContaining(['active', 'blocked']))
+})
+
+async function createGroupWithInvite(admin: Page, member: Page, groupName: string) {
+  await admin.goto('/')
+  await admin.getByLabel('Your name (optional)').fill('Alice')
+  await admin.getByRole('button', { name: 'Go', exact: true }).click()
+  const copy = admin.locator('button[title*="#/nhash"]').first()
+  await expect(copy).toBeVisible()
+  const personalLink = (await copy.getAttribute('title'))!.replace('https://chat.iris.to', new URL(admin.url()).origin)
+
+  await member.goto(personalLink)
+  await member.getByLabel('Your name (optional)').fill('Member')
+  await member.getByRole('button', { name: 'Join Chat', exact: true }).click()
+  await send(member, 'Ready for group')
+  await expect(admin.getByText('Ready for group', { exact: true }).last()).toBeVisible()
+
+  await admin.getByRole('button', { name: 'New Chat', exact: true }).click()
+  await admin.getByRole('button', { name: 'Create Group', exact: true }).click()
+  await admin.getByTestId('create-group-member').filter({ has: admin.getByText('Member', { exact: true }) }).click()
+  await admin.getByTestId('create-group-next').click()
+  await admin.getByPlaceholder('Enter group name...').fill(groupName)
+  await admin.getByTestId('create-group-submit').click()
+  await admin.getByRole('button', { name: `${groupName} 2 members`, exact: true }).click()
+  await admin.getByRole('button', { name: 'Invite link', exact: true }).click()
+  await admin.getByRole('button', { name: 'Create invite link', exact: true }).click()
+  await expect(copy).toBeVisible()
+  const rawLink = (await copy.getAttribute('title'))!
+  return {
+    canonicalLink: rawLink,
+    localLink: rawLink.replace('https://chat.iris.to', new URL(admin.url()).origin),
+  }
+}
+
+test('opening a group invite link in a new tab joins inside the already-open tab', async ({ page, context, browser, testRelayUrl }, info) => {
+  test.setTimeout(120_000)
+  const [adminCtx, memberCtx] = await Promise.all([browser.newContext(), browser.newContext()])
+  try {
+    await Promise.all([adminCtx, memberCtx].map(ctx => useTestRelay(ctx, testRelayUrl)))
+    const [admin, member] = await Promise.all([adminCtx.newPage(), memberCtx.newPage()])
+    const { localLink } = await createGroupWithInvite(admin, member, 'Iris Testers')
+
+    await page.goto('/')
+    await page.getByLabel('Your name (optional)').fill('Bob')
+    await page.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'New Chat', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page).toHaveURL(/#settings/)
+
+    const inviteTab = await context.newPage()
+    await inviteTab.goto(localLink)
+    await expect(inviteTab.getByRole('heading', { name: 'Opened in your iris chat tab' })).toBeVisible({ timeout: 10_000 })
+    await expect(inviteTab.getByText('Join Iris Testers', { exact: true })).toBeVisible({ timeout: 10_000 })
+    expect(new URL(inviteTab.url()).hash).toBe('')
+    await inviteTab.screenshot({ path: info.outputPath('invite-handoff-tab.png') })
+
+    await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await send(page, 'Joined from already-open tab')
+    await admin.getByTestId('sidebar-chat-list').getByRole('button', { name: /Iris Testers/ }).click()
+    await expect(admin.getByText('Joined from already-open tab', { exact: true }).last()).toBeVisible({ timeout: 15_000 })
+  } finally {
+    await Promise.all([adminCtx.close(), memberCtx.close()])
+  }
+})
+
+test('clicking a group invite link inside a chat message joins in the active tab without opening a duplicate tab', async ({ page, context, browser, testRelayUrl }) => {
+  test.setTimeout(120_000)
+  const [adminCtx, memberCtx] = await Promise.all([browser.newContext(), browser.newContext()])
+  try {
+    await Promise.all([adminCtx, memberCtx].map(ctx => useTestRelay(ctx, testRelayUrl)))
+    const [admin, member] = await Promise.all([adminCtx.newPage(), memberCtx.newPage()])
+    const { canonicalLink } = await createGroupWithInvite(admin, member, 'In-App Testers')
+
+    await page.goto('/')
+    await page.getByLabel('Your name (optional)').fill('Bob')
+    await page.getByRole('button', { name: 'Go', exact: true }).click()
+    const bobCopy = page.locator('button[title*="#/nhash"]').first()
+    await expect(bobCopy).toBeVisible()
+    const bobLink = (await bobCopy.getAttribute('title'))!.replace('https://chat.iris.to', new URL(page.url()).origin)
+
+    await admin.goto(bobLink)
+    await send(admin, `Join our group: ${canonicalLink}`)
+    await page.getByTestId('sidebar-chat-list').getByText(/Join our group:/).click()
+
+    let extraTabOpened = false
+    context.on('page', () => { extraTabOpened = true })
+    await page.getByRole('link', { name: canonicalLink }).click()
+
+    await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 30_000 })
+    expect(extraTabOpened).toBe(false)
+    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await send(page, 'Joined via message link')
+    await admin.getByTestId('sidebar-chat-list').getByRole('button', { name: /In-App Testers/ }).click()
+    await expect(admin.getByText('Joined via message link', { exact: true }).last()).toBeVisible({ timeout: 15_000 })
+  } finally {
+    await Promise.all([adminCtx.close(), memberCtx.close()])
+  }
+})
+
+test('opening an invite link in a new tab updates an already-open logged-out tab', async ({ page, context, browser, testRelayUrl }) => {
+  test.setTimeout(120_000)
+  const [adminCtx, memberCtx] = await Promise.all([browser.newContext(), browser.newContext()])
+  try {
+    await Promise.all([adminCtx, memberCtx].map(ctx => useTestRelay(ctx, testRelayUrl)))
+    const [admin, member] = await Promise.all([adminCtx.newPage(), memberCtx.newPage()])
+    const { localLink } = await createGroupWithInvite(admin, member, 'Login Handoff')
+
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: 'Go', exact: true })).toBeVisible()
+
+    const inviteTab = await context.newPage()
+    await inviteTab.goto(localLink)
+    await expect(inviteTab.getByRole('heading', { name: 'Opened in your iris chat tab' })).toBeVisible({ timeout: 10_000 })
+    await expect(inviteTab.getByText('Switch to your open iris chat tab to sign in and continue.', { exact: true })).toBeVisible()
+    expect(new URL(inviteTab.url()).hash).toBe('')
+
+    await expect(page.getByRole('main').getByText('Join Login Handoff', { exact: true })).toBeVisible({ timeout: 10_000 })
+    await page.getByRole('button', { name: 'Join Group', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 30_000 })
+  } finally {
+    await Promise.all([adminCtx.close(), memberCtx.close()])
+  }
+})
+
+test('opening an invite link while a legacy tab holds ownership keeps the link for retry', async ({ page, context }) => {
+  const peer = nip19.npubEncode('79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798')
+  const inviteHash = `#/${peer}`
+  await page.route('**/legacy-owner', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<script>
+      const channel = new BroadcastChannel('iris-chat-tab');
+      channel.onmessage = event => {
+        if (event.data?.type === 'ping') channel.postMessage({type: 'pong', tabId: 'legacy-owner'});
+      };
+    </script><h1>Legacy owner ready</h1>`,
+  }))
+  await page.goto('/legacy-owner')
+  await expect(page.getByRole('heading', { name: 'Legacy owner ready' })).toBeVisible()
+
+  const other = await context.newPage()
+  await other.goto(`/${inviteHash}`)
+  await expect(other.getByRole('heading', { name: blockedTitle })).toBeVisible({ timeout: 10_000 })
+  await expect(other.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+  expect(new URL(other.url()).hash).toBe(inviteHash)
+
+  await page.close()
+  await other.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(other.getByRole('button', { name: 'Join Chat', exact: true })).toBeVisible({ timeout: 10_000 })
 })

@@ -1,6 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { nativeAppPlatform, loadNativeAppDownload, NATIVE_APP_DOWNLOAD_URL, NATIVE_APP_SUGGESTION_KEY, type NativeAppPlatform, type NativeAppDownload } from '../lib/nativeApp'
+  import {
+    nativeAppPlatform,
+    loadNativeAppDownload,
+    isStandaloneDisplayMode,
+    readNativeAppSuggestionChoice,
+    shouldOfferNativeApp,
+    NATIVE_APP_DOWNLOAD_URL,
+    NATIVE_APP_SUGGESTION_KEY,
+    type NativeAppPlatform,
+    type NativeAppDownload,
+  } from '../lib/nativeApp'
 
   let { entryHref = null, welcome = false, excluded = false, inviteTitle = '', ondismiss }: {
     entryHref?: string | null
@@ -35,21 +45,34 @@
 
   onMount(() => {
     platform = nativeAppPlatform(navigator.userAgent, navigator.maxTouchPoints)
-    if (!platform || excluded || (!welcome && !entryHref)) return
-    if (window.matchMedia('(display-mode: standalone)').matches ||
-        (navigator as Navigator & { standalone?: boolean }).standalone) return
-    try {
-      const choice = localStorage.getItem(NATIVE_APP_SUGGESTION_KEY)
-      if (choice === 'dismissed' || (choice === 'opened' && !entryHref)) return
-      downloadStarted = choice === 'opened'
-    } catch { /* Keep onboarding usable. */ }
+    const choice = readNativeAppSuggestionChoice()
+    if (!shouldOfferNativeApp({
+      platform,
+      excluded,
+      welcome,
+      entryHref,
+      standalone: isStandaloneDisplayMode(),
+      choice,
+    })) return
+    downloadStarted = choice === 'opened'
     showPrompt = true
     if (!downloadStarted) remember('seen')
     const controller = new AbortController()
-    void loadNativeAppDownload(platform, controller.signal).then(target => {
+    void loadNativeAppDownload(platform!, controller.signal).then(target => {
       if (!controller.signal.aborted) downloadTarget = target
     })
-    return () => controller.abort()
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === NATIVE_APP_SUGGESTION_KEY && event.newValue === 'dismissed' && showPrompt) {
+        showPrompt = false
+        dialog?.close()
+        ondismiss?.()
+      }
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => {
+      controller.abort()
+      window.removeEventListener('storage', handleStorage)
+    }
   })
 
   $effect(() => {
