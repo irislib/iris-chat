@@ -44,6 +44,7 @@
   import { get } from 'svelte/store'
   import { getDelegateManager, initMultiDevice, resetManagers } from './lib/privateChats'
   import { setAttachmentAccount, clearAttachmentCache } from './lib/hashtree'
+  import { clearOwnBlossomCache } from './lib/blossomServers'
   import { clearPictureCache } from './lib/profilePicture'
   import { unsubscribeFromDMNotifications, resetNotificationRuntimeState } from './lib/notifications'
   import { startDeviceSync, stopDeviceSync } from './lib/deviceSync'
@@ -796,6 +797,7 @@
     expirationStore.clear()
     if (owner) {
       clearFollowingCache(owner)
+      clearOwnBlossomCache(owner)
       try {
         localStorage.removeItem(`nostr-social-memory:v1:${owner}`)
         const contactPrefix = `iris-contact-memory:v1:${owner}:`

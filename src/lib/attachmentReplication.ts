@@ -16,7 +16,7 @@ export async function uploadEncryptedBlock(server: string, hash: string, bytes: 
   const response = await fetch(`${url}/upload`, { method: 'PUT', body: new Blob([bytes as BlobPart]), signal,
     credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
     headers: { Authorization: `Nostr ${btoa(JSON.stringify(signed))}`, 'Content-Type': 'application/octet-stream', 'X-SHA-256': hash } })
-  if (!response.ok) throw new Error('File server did not acknowledge the upload')
+  if (!response.ok) throw new Error(`File server did not acknowledge the upload (HTTP ${response.status})`)
   // BUD-02 returns a blob descriptor. Ambiguous/partial/conflicting responses cannot unpin a tree.
   const reader = response.body?.getReader()
   if (!reader) throw new Error('File server returned no acknowledgement')
@@ -45,7 +45,8 @@ export class AttachmentReplication {
   private controller: AbortController | undefined
   private readonly token = crypto.randomUUID()
   constructor(private store: AttachmentStore, private owner: string, private signer: BlossomSigner,
-    private current: () => boolean, private changed: () => void = () => {}) {}
+    private current: () => boolean, private changed: () => void = () => {},
+    private onServerOutcome?: (serverUrl: string, outcome: { ok: boolean; bytes?: number; error?: string }) => void) {}
 
   wake() {
     if (this.stopped || !this.current()) return
@@ -90,8 +91,12 @@ export class AttachmentReplication {
       await uploadEncryptedBlock(server.url, hash, bytes, this.signer, controller.signal)
       if (this.stopped || !this.current()) throw new Error('Account changed')
       await this.store.acknowledge(file.id, this.token, server.url, server.acknowledged)
+      this.onServerOutcome?.(server.url, { ok: true, bytes: bytes.byteLength })
       this.changed()
-    } catch {
+    } catch (error) {
+      if (!this.stopped && this.current()) {
+        this.onServerOutcome?.(server.url, { ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
       await this.store.retry(file.id, this.token, !this.stopped && this.current(), server.url)
     } finally {
       clearTimeout(timeout); controller.abort()

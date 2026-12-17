@@ -4,10 +4,10 @@
   "tag": "hashtree-ts-runtime-v0.5.54",
   "packages": {
     "@hashtree/core": {
-      "version": "0.4.6",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.71/hashtree-core-0.4.6.tgz",
-      "sha256": "1c47555882a960e01051235c67c40bf2ce8d1cdb069a59f5f39eb71b77807477",
-      "integrity": "sha512-TEj6L70hZrOkymftVo08UQSd0HQHz+R7BFYel1XrL/RJTnq2hAmbRYMVSHhCzyh2HPK489hO4GlYwP7Jubqlvg=="
+      "version": "0.4.8",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.81/hashtree-core-0.4.8.tgz",
+      "sha256": "abda2f032cb2f6e1a4be51a94089da04a3f5e057ba3207571b8918f7ff102fb9",
+      "integrity": "sha512-zrew9my79T4Ec919iFDUH69TNsFDHmYw0mX9r42ZSgHnLwJS0Axh2bY/pkq/Ef2NvxSlyoRfmjlQZmQkwypM+g=="
     },
     "@hashtree/index": {
       "version": "0.1.23",
@@ -46,10 +46,10 @@
       "integrity": "sha512-XkfW9Z+9TYSIzcpRGHtMXhoUm+Ol2N1RtUiZXxoEmaDUaVaLlpgGBNaujpcRmeDYX0IoGmYQ8v2eqOe7pTJjGg=="
     },
     "@hashtree/nostr": {
-      "version": "0.2.18",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.78/hashtree-nostr-0.2.18.tgz",
-      "sha256": "374aae0ae17ed5f52265d4d49db714fba343ba4b184b18decb340c6c3d8b6cc6",
-      "integrity": "sha512-VGorBYNsLBZp4arOzaq1rycd4yFp5JLwxdkVTNZg1HV8o/5PiSpLZR1tQd6iLayRyDPVeIbphZzn/cLqRkoftw=="
+      "version": "0.2.19",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.81/hashtree-nostr-0.2.19.tgz",
+      "sha256": "c01fbde5e9f9aae675b23365a2dd2811a31322974c8cd792ab48bd0cbedec7b7",
+      "integrity": "sha512-ZyaJdLidiQewJkGZ87BHmyRO8TXE7sWj4rW6Dm5RLs8oaTDB6PA1am7FdV/Vf/zXDM4fs6w7SYsGL1HL/mbHJA=="
     },
     "@hashtree/fips-transport": {
       "version": "0.5.14",
@@ -64,10 +64,10 @@
       "integrity": "sha512-5gttW8xxOU8s+i0VzimeeoBBkFTrnEeLdBLXEy0jKO1aixK8Gx+SIZjMH5uLILcd2/u7eQGt81A5yEOdOOwT/g=="
     },
     "@hashtree/worker": {
-      "version": "0.4.46",
-      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.78/hashtree-worker-0.4.46.tgz",
-      "sha256": "d62281f2d365439d614492efc4d86a812475583ec90e61a14a94448e311669af",
-      "integrity": "sha512-icH+idY9yBLG8JsvDEQ73uSCnOJ1l6wGU6fvqu/HMVDwpz93XB4TyNxPSROKN1I7csUX0G8VOXmykGIOJdJehA=="
+      "version": "0.4.47",
+      "url": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.81/hashtree-worker-0.4.47.tgz",
+      "sha256": "cac74c40623ab68a79f9501b7b13b8dc7c8caaaafebee250ee76594ba7067021",
+      "integrity": "sha512-vj45ry4n+gaXnGBIfg+FeySdjZcSVofUO+cgQj9boqoAqh9D3EJhQO0Y/o1tXvMcDOFT0G1w6RJxu7H1dv6y9g=="
     },
     "@fips/core": {
       "version": "0.0.68",

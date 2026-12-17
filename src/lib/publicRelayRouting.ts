@@ -2,7 +2,7 @@ import type { NostrRuntime, NostrFilter } from 'nostr-pubsub'
 
 // Other kinds include message envelopes, signer traffic, device announcements,
 // invites and authorization. Their established relay policy stays unchanged.
-export const isPublicRelayKind = (kind: number): boolean => [0, 1, 3, 10000, 10002].includes(kind)
+export const isPublicRelayKind = (kind: number): boolean => [0, 1, 3, 10000, 10002, 10063].includes(kind)
 const publicFilters = (filters: NostrFilter[]): boolean => filters.length > 0 && filters.every(filter =>
   !!filter.kinds?.length && filter.kinds.every(isPublicRelayKind))
 

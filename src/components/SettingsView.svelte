@@ -4,7 +4,7 @@
   import { notificationSettings } from '../lib/notificationStore'
   import { getNotificationSupportError, requestNotificationPermission } from '../lib/notificationPermission'
   import { subscribeToDMNotifications, unsubscribeFromDMNotifications, NotificationService, type NotificationSubscription } from '../lib/notifications'
-  import { identity, getPrivkeyHex, updateOwnProfile } from '../lib/identity'
+  import { identity, getPrivkeyHex, updateOwnProfile, publishOwnBlossomServerList } from '../lib/identity'
   import { getSharedLoginBackupUrl } from '../lib/sharedLogin'
   import { nip19 } from 'nostr-tools'
   import { minidenticon } from 'minidenticons'
@@ -17,6 +17,20 @@
   import { resolvePictureUrl, formatHtreePicture } from '../lib/profilePicture'
   import { uploadFile } from '../lib/hashtree'
   import { relayStore, DEFAULT_RELAYS, type RelayStatus } from '../lib/relayStore'
+  import {
+    DEFAULT_BLOSSOM_SERVERS,
+    blossomSettings,
+    blossomServerUsage,
+    ownBlossomDiscovery,
+    setDiscoverOwnBlossomServers,
+  } from '../lib/blossomServers'
+  import {
+    formatBlossomFailureSummary,
+    formatBlossomHostLabel,
+    formatBlossomPublishStatusMessage,
+    getBlossomServerHealth,
+    partitionDiscoveredBlossomServers,
+  } from '@iris/svelte-ui/blossomServersSettings'
   import { messageDeletionSettings, setAllowDeletionByOthers } from '../lib/messageDeletionSettings'
   import { receiptSettings, setSendDeliveryReceipts, setSendReadReceipts } from '../lib/receiptSettings'
   import { typingSettings, setSendTypingIndicators } from '../lib/typingSettings'
@@ -148,6 +162,12 @@
   let relays = $derived([...$relayStore.relays])
   let relayStatuses = $derived($relayStore.statuses)
   let showConnectivity = $derived($relayStore.showConnectivity)
+  // File servers (Blossom BUD-03)
+  let publishingBlossomList = $state(false)
+  let blossomPublishStatus = $state<{ type: 'success' | 'error'; text: string } | null>(null)
+  let blossomPartition = $derived(
+    partitionDiscoveredBlossomServers(DEFAULT_BLOSSOM_SERVERS, $ownBlossomDiscovery.servers)
+  )
 
   $effect(() => {
     // A new destination must not retain a revealed key, scanner, or old feedback.
@@ -158,6 +178,7 @@
     notificationStatus = null
     deviceError = ''
     callServerError = ''
+    blossomPublishStatus = null
     showAdvanced = false
     editingRelays = false
     selectedDevicePubkeys = []
@@ -202,6 +223,31 @@
   function resetRelays() {
     relayStore.resetToDefaults()
     editingRelays = false
+  }
+
+  function getBlossomDotColor(url: string, paused = false): string {
+    if (paused) return 'bg-gray-500'
+    const health = getBlossomServerHealth($blossomServerUsage[url])
+    if (health === 'ok') return 'bg-green-500'
+    if (health === 'error') return 'bg-red-500'
+    return 'bg-gray-500'
+  }
+
+  async function handlePublishBlossomServers() {
+    if (!canEditProfile || publishingBlossomList) return
+    publishingBlossomList = true
+    blossomPublishStatus = null
+    try {
+      const result = await publishOwnBlossomServerList()
+      blossomPublishStatus = { type: 'success', text: formatBlossomPublishStatusMessage(result) }
+    } catch (error) {
+      blossomPublishStatus = {
+        type: 'error',
+        text: getErrorMessage(error, 'Failed to publish file server list'),
+      }
+    } finally {
+      publishingBlossomList = false
+    }
   }
 
   async function handleRegisterDevice() {
@@ -1367,6 +1413,115 @@
               class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform {showConnectivity ? 'translate-x-5' : ''}"
             ></span>
           </button>
+        </div>
+      </div>
+
+      <!-- File Servers (Blossom / BUD-03) Section -->
+      <div class="bg-surface rounded-lg p-4" data-testid="settings-blossom-section">
+        <div class="mb-3">
+          <h3 class="text-sm font-medium">File servers</h3>
+          <p class="text-xs text-gray-500 mt-0.5">Servers that store encrypted attachments</p>
+        </div>
+
+        <div class="space-y-2">
+          {#each DEFAULT_BLOSSOM_SERVERS as server (server.url)}
+            {@const usage = $blossomServerUsage[server.url]}
+            {@const failureText = formatBlossomFailureSummary(usage)}
+            {@const inNostr = blossomPartition.matchedConfiguredUrls.has(server.url)}
+            <div class="p-2 bg-surface-light rounded" data-testid="settings-blossom-default-row" data-server-url={server.url}>
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full {getBlossomDotColor(server.url)} flex-shrink-0"></span>
+                <span class="flex-1 text-sm truncate" title={server.url}>{formatBlossomHostLabel(server.url)}</span>
+                {#if inNostr}
+                  <span class="text-[11px] px-1.5 py-0.5 rounded bg-primary/20 text-primary">Nostr</span>
+                {/if}
+                <span class="text-xs text-gray-500">
+                  {server.write && server.read ? 'Read · Write' : server.write ? 'Write' : 'Read'}
+                </span>
+              </div>
+              {#if failureText}
+                <p class="text-xs text-red-400 mt-1" role="status" data-testid="settings-blossom-server-error">{failureText}</p>
+              {/if}
+            </div>
+          {/each}
+        </div>
+
+        <div class="mt-4 pt-4 border-t border-surface-lighter space-y-3" data-testid="settings-blossom-discovered-section">
+          <div class="flex items-center justify-between gap-4">
+            <div class="flex-1 min-w-0">
+              <span class="text-sm">Use Nostr file servers for writes</span>
+              <p class="text-xs text-gray-500 mt-0.5">Also replicate attachments to your Nostr Blossom list (kind 10063)</p>
+            </div>
+            <button
+              class="w-10 h-5 rounded-full transition-colors relative {$blossomSettings.discoverOwnBlossomServers ? 'bg-primary' : 'bg-gray-600'}"
+              onclick={() => setDiscoverOwnBlossomServers(!$blossomSettings.discoverOwnBlossomServers)}
+              role="switch"
+              aria-checked={$blossomSettings.discoverOwnBlossomServers}
+              aria-label="Use Nostr file servers for writes"
+              data-testid="settings-blossom-discover-toggle"
+            >
+              <span
+                class="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform {$blossomSettings.discoverOwnBlossomServers ? 'translate-x-5' : ''}"
+              ></span>
+            </button>
+          </div>
+
+          {#if blossomPartition.uniqueDiscovered.length > 0}
+            <div class="space-y-2 {$blossomSettings.discoverOwnBlossomServers ? '' : 'opacity-60'}">
+              {#each blossomPartition.uniqueDiscovered as url (url)}
+                {@const usage = $blossomServerUsage[url]}
+                {@const failureText = formatBlossomFailureSummary(usage)}
+                <div class="p-2 bg-surface-light rounded" data-testid="settings-blossom-discovered-row" data-server-url={url}>
+                  <div class="flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full {getBlossomDotColor(url, !$blossomSettings.discoverOwnBlossomServers)} flex-shrink-0"></span>
+                    <span class="flex-1 text-sm truncate" title={url}>{formatBlossomHostLabel(url)}</span>
+                    <span class="text-xs text-gray-500">
+                      {$blossomSettings.discoverOwnBlossomServers ? 'Read · Write' : 'Paused'}
+                    </span>
+                  </div>
+                  {#if failureText}
+                    <p class="text-xs text-red-400 mt-1" role="status" data-testid="settings-blossom-server-error">{failureText}</p>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="text-xs text-gray-500" data-testid="settings-blossom-discovered-empty">
+              {#if !$blossomSettings.discoverOwnBlossomServers}
+                Nostr file server discovery is off. Uploads use default servers only.
+              {:else if blossomPartition.matchedConfiguredUrls.size > 0}
+                All servers in your Nostr Blossom list are already active above.
+              {:else}
+                No extra servers found in your Nostr Blossom list yet.
+              {/if}
+            </p>
+          {/if}
+
+          {#if canEditProfile && $identity}
+            <div class="pt-1 flex flex-col gap-2">
+              <div>
+                <button
+                  type="button"
+                  class="btn-secondary text-xs px-3 py-1.5 disabled:opacity-50"
+                  disabled={publishingBlossomList}
+                  onclick={handlePublishBlossomServers}
+                  data-testid="publish-blossom-list-button"
+                  title="Merge-safely add default write servers to your Nostr Blossom list (kind 10063)"
+                >
+                  {publishingBlossomList ? 'Publishing...' : 'Publish default write server to Nostr'}
+                </button>
+              </div>
+              {#if blossomPublishStatus}
+                <p
+                  role={blossomPublishStatus.type === 'error' ? 'alert' : 'status'}
+                  class="text-xs {blossomPublishStatus.type === 'success' ? 'text-green-400' : 'text-red-400'}"
+                  data-testid="publish-blossom-list-status"
+                >
+                  {blossomPublishStatus.text}
+                </p>
+              {/if}
+            </div>
+          {/if}
         </div>
       </div>
         {:else if detailPage === 'about'}

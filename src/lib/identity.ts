@@ -19,6 +19,11 @@ import {
   type Profile,
 } from './profile'
 import { relayStore, getPublicRelays } from './relayStore'
+import {
+  configureOwnBlossomRuntime,
+  publishOwnBlossomServerListWithDeps,
+} from './blossomServers'
+import type { BlossomPublishResult } from '@iris/svelte-ui/blossomServersSettings'
 
 // Helper functions
 export function bytesToHex(bytes: Uint8Array): string {
@@ -60,6 +65,7 @@ const client = new NostrClient({
 })
 
 export const nostrClient = writable<NostrClient>(client)
+configureOwnBlossomRuntime(client.runtime)
 
 // Start relay status polling (visibility-gated, deduped inside relayStore)
 function initRelayTracking() {
@@ -602,6 +608,52 @@ async function saveProfileEdit(input: ProfileEdit, currentIdentity: Identity | n
   }
 
   return updatedProfile
+}
+
+let blossomListWriter: Promise<unknown> = Promise.resolve()
+
+/**
+ * Merge-safely publish the signed-in owner's public HTTPS write Blossom servers
+ * to their BUD-03 kind 10063 list, preserving any existing published servers.
+ * Only owner-signed accounts may publish kind 10063 (linked devices are rejected).
+ */
+export function publishOwnBlossomServerList(additions?: readonly string[]): Promise<BlossomPublishResult> {
+  const account = get(identity)
+  const next = blossomListWriter.then(() => {
+    if (!account || get(identity)?.signer !== account.signer || get(identity)?.pubkey !== account.pubkey) {
+      throw new Error('Account changed')
+    }
+    return publishOwnBlossomServerListWithDeps({
+      pubkey: account.pubkey,
+      isLinkedDevice: account.isLinkedDevice,
+      hasOwnerSigner: Boolean(account.signer && !account.isLinkedDevice),
+      additions,
+      isStillCurrent: () => {
+        const latest = get(identity)
+        return Boolean(latest && latest.pubkey === account.pubkey && latest.signer === account.signer && !latest.isLinkedDevice)
+      },
+      queryEvents: (filters, options) => client.runtime.query(filters, options),
+      signAndPublish: async (template) => {
+        const signer = account.signer
+        if (!signer || account.isLinkedDevice) {
+          throw new Error('Manage file servers on your main device')
+        }
+        const active = get(identity)
+        if (!active || active.signer !== signer || (await signer.user()).pubkey !== account.pubkey) {
+          throw new Error('Account changed')
+        }
+        const event = new AppEvent(client, template)
+        await event.sign(signer)
+        if (event.pubkey !== account.pubkey) {
+          throw new Error('Account changed')
+        }
+        await event.publish({ requireAck: true, queue: false })
+        return event.rawEvent()
+      },
+    })
+  })
+  blossomListWriter = next.catch(() => {})
+  return next
 }
 
 export function hasNip07(): boolean {

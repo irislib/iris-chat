@@ -11,6 +11,7 @@ import {
   nhashEncode,
   nhashDecode,
   isNHash,
+  toHex,
   type BlossomSigner,
 } from '@hashtree/core'
 import { writable } from 'svelte/store'
@@ -20,12 +21,18 @@ import type { FipsDatagramEndpoint } from '@fips/tcp'
 import { createAttachmentTransport, type AttachmentProviders } from './attachmentTransport'
 import { getPubkey, getPrivkeyBytes, getSharedLoginSigner, isNip07Login, isLinkedDeviceLogin } from './identity'
 import { finalizeEvent } from 'nostr-tools'
+import {
+  DEFAULT_BLOSSOM_SERVERS,
+  formatBlossomNotFoundError,
+  formatBlossomReadError,
+  getEffectiveBlossomServers,
+  getEffectiveBlossomWriteUrls,
+  recordBlossomServerOutcome,
+  setOwnBlossomAccount,
+  type BlossomServerConfig,
+} from './blossomServers'
 
-// Default Blossom servers
-const DEFAULT_BLOSSOM_SERVERS = [
-  { url: 'https://upload.iris.to', write: true, read: false },
-  { url: 'https://cdn.iris.to', write: false, read: true },
-]
+export { DEFAULT_BLOSSOM_SERVERS }
 
 // Only encrypted attachment blocks enter this bounded store, never private event indexes.
 let attachmentCache: AttachmentStore | undefined
@@ -80,6 +87,7 @@ export async function clearAttachmentCache(): Promise<void> {
   }
 }
 export function setAttachmentAccount(owner: string | null) {
+  setOwnBlossomAccount(owner)
   if (activeAccount?.owner === owner) return
   activeAccount?.replication.stop(); activeAccount = undefined
   notifyPeerReady()
@@ -96,7 +104,9 @@ export function setAttachmentAccount(owner: string | null) {
       const signed = await createSigner()(event)
       if (!current()) throw new Error('Account changed')
       return signed
-    }, current, uploadsChanged)
+    }, current, uploadsChanged, (serverUrl, outcome) => {
+      recordBlossomServerOutcome(owner, serverUrl, { operation: 'write', ...outcome })
+    })
     activeAccount = account; account.replication.wake()
   }
   uploadsChanged()
@@ -182,15 +192,35 @@ function currentAccount() {
   setAttachmentAccount(owner)
   return activeAccount!
 }
-function getHashTree(readId: string): HashTree {
+function getHashTree(readId: string, servers: readonly BlossomServerConfig[] = getEffectiveBlossomServers()): HashTree {
   const account = currentAccount(), cache = getAttachmentCache()
-  const blossom = new BlossomStore({ servers: DEFAULT_BLOSSOM_SERVERS, getTimeoutMs: 15_000 })
+  const readFailuresByHash = new Map<string, Map<string, string>>()
+  const blossom = new BlossomStore({
+    servers: servers.map(server => ({ url: server.url, read: server.read, write: server.write })),
+    getTimeoutMs: 15_000,
+    logger: entry => {
+      if (entry.operation !== 'get') return
+      if (entry.success) {
+        readFailuresByHash.delete(entry.hash)
+        recordBlossomServerOutcome(account.owner, entry.server, { operation: 'read', ok: true, bytes: entry.bytes })
+      } else {
+        let failures = readFailuresByHash.get(entry.hash)
+        if (!failures) { failures = new Map(); readFailuresByHash.set(entry.hash, failures) }
+        failures.set(entry.server, entry.error || 'Request failed')
+        if (entry.error && entry.error !== '404') {
+          recordBlossomServerOutcome(account.owner, entry.server, { operation: 'read', ok: false, error: entry.error })
+        }
+      }
+    },
+  })
   return new HashTree({ store: {
     async get(hash) {
       if (activeAccount !== account) throw new Error('Account changed')
       const cached = await cache.get(hash)
       if (cached) { await cache.writer(readId).put(hash, cached); return cached }
       const readyAtStart = !!attachmentPeers
+      const hashHex = toHex(hash)
+      readFailuresByHash.delete(hashHex)
       let remoteError: unknown
       let data = await attachmentPeers?.get(hash).catch(() => null) ?? await blossom.get(hash).catch(error => { remoteError = error; return null })
       // History can render before device initialization starts file transport.
@@ -199,7 +229,9 @@ function getHashTree(readId: string): HashTree {
         data = await attachmentPeers?.get(hash).catch(() => null) ?? null
       }
       if (activeAccount !== account) throw new Error('Account changed')
-      if (!data && remoteError) throw remoteError
+      const failures = readFailuresByHash.get(hashHex)
+      readFailuresByHash.delete(hashHex)
+      if (!data && remoteError) throw formatBlossomReadError(remoteError, failures ?? new Map())
       // Read-through caching is best effort. A full protected cache must not break a download.
       if (data) await cache.writer(readId).put(hash, data).catch(() => {})
       return data
@@ -228,7 +260,7 @@ export async function uploadFile(
   if (file.size > cache.limit) throw new Error('This file exceeds attachment storage capacity')
   pendingStarts++
   let id: string
-  try { id = await cache.begin(account.owner, DEFAULT_BLOSSOM_SERVERS.filter(server => server.write).map(server => server.url)) }
+  try { id = await cache.begin(account.owner, getEffectiveBlossomWriteUrls()) }
   finally { pendingStarts-- }
   activeWrites.add(id)
   const reader = file.stream().getReader()
@@ -309,10 +341,11 @@ export function safeDecodeFilename(raw: string): string {
  */
 export async function downloadFile(nhash: string, maxBytes = MAX_DOWNLOAD_BYTES): Promise<Uint8Array> {
   const account = currentAccount(), cache = getAttachmentCache()
-  const id = await cache.begin(account.owner, DEFAULT_BLOSSOM_SERVERS.filter(server => server.write).map(server => server.url), true)
+  const servers = getEffectiveBlossomServers()
+  const id = await cache.begin(account.owner, getEffectiveBlossomWriteUrls(), true)
   try {
-    const data = await getHashTree(id).readFile(nhashDecode(nhash), { maxBytes })
-    if (!data) throw new Error('File not found')
+    const data = await getHashTree(id, servers).readFile(nhashDecode(nhash), { maxBytes })
+    if (!data) throw formatBlossomNotFoundError(servers)
     if (activeAccount !== account) throw new Error('Account changed')
     return data
   } finally { await cache.abort(id) }
