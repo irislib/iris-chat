@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { callState, callError, callMediaStats, localCallStream, remoteCallVideo, answerCall, endCall, dismissCall, toggleCallMute, toggleCallCamera, callScreenSharing, toggleCallScreenShare } from '../lib/calls'
+  import { callState, callError, callDevices, callMediaStats, localCallStream, remoteCallVideo, answerCall, endCall, dismissCall, toggleCallMute, toggleCallCamera, flipCallCamera, callScreenSharing, toggleCallScreenShare } from '../lib/calls'
+  import { isPhoneCameraFlipMode } from '../lib/callDevices'
   import { callSettings, setCallSettings, shouldMirrorLocalVideo } from '../lib/callSettings'
   import CallQualityControls from './CallQualityControls.svelte'
   import CallDeviceControls from './CallDeviceControls.svelte'
@@ -13,16 +14,22 @@
   let now = $state(Date.now())
   let answering = $state(false)
   const canShareScreen = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  const phoneCameraFlip = isPhoneCameraFlipMode()
   const timer = setInterval(() => { now = Date.now() }, 1000)
   onDestroy(() => clearInterval(timer))
-  $effect(() => { if (localVideo) { localVideo.srcObject = $localCallStream; void localVideo.play().catch(() => {}) } })
+  $effect(() => {
+    void $callDevices?.camera
+    void $callDevices?.cameraFacing
+    if (localVideo) { localVideo.srcObject = $localCallStream; void localVideo.play().catch(() => {}) }
+  })
   $effect(() => { if (remoteVideo && $remoteCallVideo) { remoteVideo.replaceChildren($remoteCallVideo) } })
   $effect(() => { const id = $callState?.id ?? ''; if (id !== qualityCallId) { qualityCallId = id; showQuality = false } })
   let elapsed = $derived($callState?.connected ? Math.max(0, Math.floor((now - $callState.connected) / 1000)) : 0)
   let duration = $derived(`${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`)
-  let localFacingMode = $derived($localCallStream?.getVideoTracks?.()[0]?.getSettings?.().facingMode ?? null)
+  let localFacingMode = $derived($callDevices?.cameraFacing ?? $localCallStream?.getVideoTracks?.()[0]?.getSettings?.().facingMode ?? null)
   let canMirrorLocalVideo = $derived(!$callScreenSharing.active && localFacingMode !== 'environment')
   let localVideoMirrored = $derived(shouldMirrorLocalVideo($callScreenSharing.active, localFacingMode, $callSettings.mirrorVideo))
+  let canFlipCamera = $derived(phoneCameraFlip && Boolean($callState?.video && $callState?.camera && !$callScreenSharing.active && !$callScreenSharing.pending && ($callDevices?.cameras.length ?? 0) >= 2))
   async function answer(video: boolean) { if (answering) return; answering = true; try { await answerCall(video) } finally { answering = false } }
 </script>
 
@@ -49,7 +56,7 @@
     {/if}
     {#if showQuality && $callState.status !== 'ended'}
       <div class="quality-panel" role="region" aria-label="Call settings">
-        <CallDeviceControls />
+        <CallDeviceControls showCamera={$callState.video && !phoneCameraFlip} cameraDisabled={$callScreenSharing.active || $callScreenSharing.pending} />
         {#if $callState.video}
           <div class="quality-options">
             {#if canMirrorLocalVideo}
@@ -87,6 +94,9 @@
         <div><button class:off={$callState.muted} class="round" title={$callState.muted ? 'Unmute microphone' : 'Mute microphone'} aria-label={$callState.muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={$callState.muted} onclick={toggleCallMute}><span class={$callState.muted ? 'i-carbon-microphone-off-filled' : 'i-carbon-microphone-filled'}></span></button><span>{$callState.muted ? 'Unmute' : 'Mute'}</span></div>
         {#if $callState.video}
           <div><button disabled={$callScreenSharing.active || $callScreenSharing.pending} class:off={!$callState.camera || $callScreenSharing.active} class="round" title={$callScreenSharing.active ? 'Stop sharing to use the camera' : $callState.camera ? 'Turn camera off' : 'Turn camera on'} aria-label={$callScreenSharing.active ? 'Stop sharing to use the camera' : $callState.camera ? 'Turn camera off' : 'Turn camera on'} aria-pressed={!$callState.camera || $callScreenSharing.active} onclick={toggleCallCamera}><span class={$callState.camera && !$callScreenSharing.active ? 'i-carbon-video-filled' : 'i-carbon-video-off-filled'}></span></button><span>Camera</span></div>
+        {/if}
+        {#if canFlipCamera}
+          <div><button class="round" title="Flip camera" aria-label="Flip camera" onclick={flipCallCamera}><span class="i-carbon-renew"></span></button><span>Flip</span></div>
         {/if}
         {#if canShareScreen && $callState.video && $callState.status === 'active'}
           <div><button class="round" class:off={$callScreenSharing.active} title={$callScreenSharing.active ? 'Stop sharing' : 'Share screen'} aria-label={$callScreenSharing.active ? 'Stop sharing' : 'Share screen'} aria-pressed={$callScreenSharing.active} disabled={$callScreenSharing.pending} onclick={toggleCallScreenShare}><span class="i-carbon-screen"></span></button><span>{$callScreenSharing.active ? 'Stop sharing' : $callScreenSharing.pending ? 'Choose screen…' : 'Share screen'}</span></div>

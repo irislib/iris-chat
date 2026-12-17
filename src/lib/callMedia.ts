@@ -44,10 +44,11 @@ export class BrowserCallMedia {
   private audioContext?: AudioContext
   private audioNode?: AudioWorkletNode
   private microphoneSource?: MediaStreamAudioSourceNode
-  private deviceSelection: CallDevicePreferences = { microphone: '', speaker: '' }
+  private deviceSelection: CallDevicePreferences = { microphone: '', speaker: '', camera: '' }
   private switchingDevice = false
   private devicesRevision = 0
-  private deviceLists: Pick<CallDeviceState, 'microphones' | 'speakers'> = { microphones: [], speakers: [] }
+  private deviceLists: Pick<CallDeviceState, 'microphones' | 'speakers' | 'cameras'> = { microphones: [], speakers: [], cameras: [] }
+  private cameraFacing: 'user' | 'environment' = 'user'
   private devicesChanged = () => { void this.refreshDevices().catch(() => this.callbacks.deviceError?.('Could not refresh audio devices')) }
   private opus?: CallOpus
   private videoEncoder?: VideoEncoder
@@ -87,11 +88,12 @@ export class BrowserCallMedia {
   private stats: CallMediaStats = { receivedAudio: 0, receivedVideo: 0, sentBytes: 0, receivedBytes: 0, audioEnergy: 0, concealedAudio: 0, videoWidth: 0, videoHeight: 0, targetBitrate: 0, sentVideoFrames: 0, droppedVideoFrames: 0 }
   constructor(private callbacks: CallMediaCallbacks) {}
 
-  async open(video: boolean, quality: CallQualitySettings = {}, devices: CallDevicePreferences = { microphone: '', speaker: '' }) {
+  async open(video: boolean, quality: CallQualitySettings = {}, devices: Partial<CallDevicePreferences> = {}) {
     this.stop()
     const token = this.generation
     this.quality = quality
-    this.deviceSelection = { ...devices }
+    this.deviceSelection = { microphone: devices.microphone ?? '', speaker: devices.speaker ?? '', camera: devices.camera ?? '' }
+    this.cameraFacing = 'user'
     this.adaptation = new CallAdaptation(callEncoding(quality).maxBitrate)
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioWorkletNode) throw new Error('Microphone unavailable. Open Iris in a secure, up-to-date browser.')
     if (video) {
@@ -103,10 +105,11 @@ export class BrowserCallMedia {
     if (token !== this.generation) { opus.close(); throw new Error('Call ended') }
     this.opus = opus
     try {
-      const size = callEncoding(quality)
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: this.microphoneConstraints(), video: video ? { facingMode: { ideal: 'user' }, width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.maxFramerate, max: 30 } } : false })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: this.microphoneConstraints(), video: video ? this.cameraConstraints() : false })
       if (token !== this.generation) { stream.getTracks().forEach(track => track.stop()); throw new Error('Call ended') }
       this.stream = stream
+      const facing = stream.getVideoTracks()[0]?.getSettings?.().facingMode
+      this.cameraFacing = facing === 'environment' ? 'environment' : 'user'
       stream.getTracks().forEach(track => { track.enabled = false })
       const context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
       this.audioContext = context
@@ -163,10 +166,39 @@ export class BrowserCallMedia {
     return { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000,
       ...(id ? { deviceId: { ideal: id } } : {}) }
   }
+  private cameraConstraints(options: { deviceId?: string; exactDevice?: boolean; facing?: 'user' | 'environment'; exactFacing?: boolean } = {}): MediaTrackConstraints {
+    const size = callEncoding(this.quality)
+    const base: MediaTrackConstraints = { width: { ideal: size.width }, height: { ideal: size.height }, frameRate: { ideal: size.maxFramerate, max: 30 } }
+    if (options.facing) {
+      return { ...base, facingMode: options.exactFacing ? { exact: options.facing } : { ideal: options.facing } }
+    }
+    const id = options.deviceId !== undefined ? options.deviceId : this.deviceSelection.camera
+    if (id) {
+      return { ...base, deviceId: options.exactDevice ? { exact: id } : { ideal: id } }
+    }
+    return { ...base, facingMode: { ideal: 'user' } }
+  }
+  private installCameraTrack(replacement: MediaStream, track: MediaStreamTrack, selectedId: string, fallbackFacing?: 'user' | 'environment') {
+    track.enabled = this.active && this.camera && !this.displayStream
+    const previous = this.stream!.getVideoTracks()
+    for (const old of previous) { this.stream!.removeTrack(old); old.stop() }
+    this.stream!.addTrack(track)
+    const facing = track.getSettings?.().facingMode
+    this.cameraFacing = facing === 'environment' || facing === 'user' ? facing : (fallbackFacing ?? 'user')
+    this.deviceSelection.camera = selectedId
+    this.replaceVideoSource(this.stream!)
+    this.callbacks.streamChanged?.(this.displayStream ?? this.stream!)
+    // Release any unused tracks from the temporary wrapper stream.
+    for (const extra of replacement.getTracks()) if (extra !== track) extra.stop()
+  }
   async selectDevice(kind: CallDeviceKind, id: string) {
-    if (this.switchingDevice) throw new Error('An audio device is already changing')
+    if (this.switchingDevice) throw new Error('A media device is already changing')
     const context = this.audioContext as RoutedAudioContext | undefined, node = this.audioNode, token = this.generation
     if (!context || !node || !this.stream) throw new Error('Call ended')
+    if (kind === 'camera') {
+      if (!this.videoAllowed || !this.videoEncoder) throw new Error('Camera is only available in video calls')
+      if (this.displayStream) throw new Error('Stop sharing your screen to change the camera')
+    }
     this.switchingDevice = true
     this.devicesRevision++
     try {
@@ -175,6 +207,16 @@ export class BrowserCallMedia {
         await context.setSinkId(id)
         if (token !== this.generation) return
         this.deviceSelection.speaker = id
+      } else if (kind === 'camera') {
+        const replacement = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: this.cameraConstraints({ deviceId: id, exactDevice: Boolean(id) }),
+        })
+        if (token !== this.generation || this.displayStream) { replacement.getTracks().forEach(track => track.stop()); return }
+        const track = replacement.getVideoTracks()[0]
+        if (!track) { replacement.getTracks().forEach(track => track.stop()); throw new Error('Camera unavailable') }
+        try { this.installCameraTrack(replacement, track, id) }
+        catch (error) { replacement.getTracks().forEach(t => t.stop()); throw error }
       } else {
         const constraints = { ...this.microphoneConstraints(), deviceId: id ? { exact: id } : undefined }
         const replacement = await navigator.mediaDevices.getUserMedia({ audio: constraints, video: false })
@@ -201,6 +243,44 @@ export class BrowserCallMedia {
       if (token === this.generation) this.callbacks.deviceError?.('Could not refresh audio devices')
     })
   }
+  async flipCamera() {
+    if (this.switchingDevice) throw new Error('A media device is already changing')
+    const token = this.generation
+    if (!this.stream || !this.videoAllowed || !this.videoEncoder) throw new Error('Camera is only available in video calls')
+    if (this.displayStream) throw new Error('Stop sharing your screen to flip the camera')
+    const nextFacing: 'user' | 'environment' = this.cameraFacing === 'environment' ? 'user' : 'environment'
+    this.switchingDevice = true
+    this.devicesRevision++
+    try {
+      let replacement: MediaStream
+      let selectedId = ''
+      try {
+        replacement = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: this.cameraConstraints({ facing: nextFacing, exactFacing: true }),
+        })
+      } catch (error) {
+        const currentId = this.stream.getVideoTracks()[0]?.getSettings?.().deviceId || this.deviceSelection.camera
+        const cameras = this.deviceLists.cameras
+        if (cameras.length < 2) throw error
+        const idx = cameras.findIndex(c => c.id === currentId)
+        const nextCam = cameras[(idx + 1) % cameras.length]
+        selectedId = nextCam.id
+        replacement = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: this.cameraConstraints({ deviceId: nextCam.id, exactDevice: true }),
+        })
+      }
+      if (token !== this.generation || this.displayStream) { replacement.getTracks().forEach(track => track.stop()); return }
+      const track = replacement.getVideoTracks()[0]
+      if (!track) { replacement.getTracks().forEach(track => track.stop()); throw new Error('Camera unavailable') }
+      this.installCameraTrack(replacement, track, selectedId, nextFacing)
+    } finally { this.switchingDevice = false }
+    if (token !== this.generation) return
+    this.devicesRevision++
+    this.publishDevices()
+    await this.refreshDevices().catch(() => {})
+  }
   async refreshDevices() {
     const token = this.generation
     if (!this.audioContext || !navigator.mediaDevices?.enumerateDevices) return
@@ -212,8 +292,8 @@ export class BrowserCallMedia {
       return
     }
     if (token !== this.generation || revision !== this.devicesRevision) return
-    const microphones = deviceOptions(devices, 'audioinput'), speakers = deviceOptions(devices, 'audiooutput')
-    this.deviceLists = { microphones, speakers }
+    const microphones = deviceOptions(devices, 'audioinput'), speakers = deviceOptions(devices, 'audiooutput'), cameras = deviceOptions(devices, 'videoinput')
+    this.deviceLists = { microphones, speakers, cameras }
     if (!this.switchingDevice) {
       const track = this.stream?.getAudioTracks()[0]
       const selected = this.deviceSelection.microphone
@@ -226,11 +306,24 @@ export class BrowserCallMedia {
         await this.selectDevice('speaker', '')
         return
       }
+      if (this.videoAllowed && !this.displayStream) {
+        const vTrack = this.stream?.getVideoTracks()[0]
+        const selectedCam = this.deviceSelection.camera
+        if (vTrack?.readyState === 'ended' || (selectedCam && !cameras.some(d => d.id === selectedCam))) {
+          await this.selectDevice('camera', '')
+          return
+        }
+      }
     }
     this.publishDevices()
   }
   private publishDevices() {
-    this.callbacks.devices?.({ ...this.deviceSelection, ...this.deviceLists, canSelectSpeaker: typeof (this.audioContext as RoutedAudioContext)?.setSinkId === 'function' })
+    this.callbacks.devices?.({
+      ...this.deviceSelection,
+      ...this.deviceLists,
+      canSelectSpeaker: typeof (this.audioContext as RoutedAudioContext)?.setSinkId === 'function',
+      cameraFacing: this.cameraFacing,
+    })
   }
   private videoConfig(stream = this.displayStream ?? this.stream): VideoEncoderConfig {
     const quality = callEncoding(this.quality)
@@ -490,7 +583,7 @@ export class BrowserCallMedia {
     this.screenRequest++; this.selectingScreen = false; this.videoSource++
     this.displayStream?.getVideoTracks().forEach(track => track.removeEventListener('ended', this.screenEnded))
     this.displayStream?.getTracks().forEach(track => track.stop()); this.displayStream = undefined
-    this.deviceLists = { microphones: [], speakers: [] }
+    this.deviceLists = { microphones: [], speakers: [], cameras: [] }
     navigator.mediaDevices?.removeEventListener?.('devicechange', this.devicesChanged)
     this.microphoneSource?.disconnect(); this.microphoneSource = undefined
     clearInterval(this.captureTimer); clearInterval(this.videoTimer); clearInterval(this.statsTimer)

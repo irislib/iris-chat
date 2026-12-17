@@ -1,36 +1,61 @@
 <script lang="ts">
   import { callDevices, callDeviceError, selectCallDevice } from '../lib/calls'
-  import type { CallDeviceKind } from '../lib/callDevices'
+  import type { CallDeviceKind, CallDeviceState } from '../lib/callDevices'
+
+  let {
+    devices = undefined,
+    error = undefined,
+    showCamera = false,
+    cameraDisabled = false,
+    onSelect = selectCallDevice,
+  }: {
+    devices?: CallDeviceState | null
+    error?: string
+    showCamera?: boolean
+    cameraDisabled?: boolean
+    onSelect?: (kind: CallDeviceKind, id: string) => Promise<void>
+  } = $props()
+
+  let activeDevices = $derived(devices !== undefined ? devices : $callDevices)
+  let activeError = $derived(error !== undefined ? error : $callDeviceError)
   let changing = $state(false)
   async function change(kind: CallDeviceKind, event: Event) {
     const select = event.currentTarget as HTMLSelectElement
     changing = true
-    try { await selectCallDevice(kind, select.value) }
-    finally { select.value = $callDevices?.[kind] ?? ''; changing = false }
+    try { await onSelect(kind, select.value) }
+    finally { select.value = activeDevices?.[kind] ?? ''; changing = false }
   }
 </script>
 
-{#if $callDevices}
+{#if activeDevices}
   <div class="devices">
     <label>Microphone
-      <select value={$callDevices.microphone} disabled={changing} onchange={event => change('microphone', event)}>
+      <select value={activeDevices.microphone} disabled={changing} onchange={event => change('microphone', event)}>
         <option value="">System default</option>
-        {#each $callDevices.microphones as device}<option value={device.id}>{device.label}</option>{/each}
+        {#each activeDevices.microphones as device}<option value={device.id}>{device.label}</option>{/each}
       </select>
     </label>
-    {#if $callDevices.canSelectSpeaker}
+    {#if activeDevices.canSelectSpeaker}
       <label>Speaker
-        <select value={$callDevices.speaker} disabled={changing} onchange={event => change('speaker', event)}>
+        <select value={activeDevices.speaker} disabled={changing} onchange={event => change('speaker', event)}>
           <option value="">System default</option>
-          {#each $callDevices.speakers as device}<option value={device.id}>{device.label}</option>{/each}
+          {#each activeDevices.speakers as device}<option value={device.id}>{device.label}</option>{/each}
         </select>
       </label>
     {:else}
       <p>Choose your speaker in your device’s sound settings.</p>
     {/if}
+    {#if showCamera && activeDevices.cameras.length > 0}
+      <label>Camera
+        <select value={activeDevices.camera} disabled={changing || cameraDisabled} onchange={event => change('camera', event)}>
+          <option value="">System default</option>
+          {#each activeDevices.cameras as device}<option value={device.id}>{device.label}</option>{/each}
+        </select>
+      </label>
+    {/if}
   </div>
 {/if}
-{#if $callDeviceError}<p class="error" role="alert">{$callDeviceError}</p>{/if}
+{#if activeError}<p class="error" role="alert">{activeError}</p>{/if}
 
 <style>
   .devices { display: flex; flex-direction: column; gap: 16px; }

@@ -4,6 +4,7 @@ import { WebRtcTransport } from '@fips/transport-webrtc'
 import { WebSocketTransport } from '@fips/transport-websocket'
 import type { CallTopologyMode } from '@iris/calls/topology'
 import { callConnectionSettings } from './callConnectionSettings'
+import { callDevicePreferences, setCallDevicePreferences, type CallDeviceKind, type CallDeviceState } from './callDevices'
 import { callSettings } from './callSettings'
 import { getPubkey } from './identity'
 import { GroupCallMedia } from './groupCallMedia'
@@ -56,6 +57,8 @@ export const activeGroupCalls = writable<Map<string, ActiveGroupCallNotice>>(new
 export const localGroupCallStream = writable<MediaStream | null>(null)
 export const remoteGroupVideos = writable<Map<string, HTMLCanvasElement>>(new Map())
 export const groupCallError = writable<string>('')
+export const groupCallDevices = writable<CallDeviceState | null>(null)
+export const groupCallDeviceError = writable<string>('')
 
 type SignalSender = (
   groupId: string,
@@ -414,6 +417,13 @@ export async function startOrJoinGroupCall(groupId: string, video: boolean): Pro
             })
           }
         },
+        onDevicesChanged: devices => {
+          if (runtime?.generation === gen) {
+            groupCallDevices.set(devices)
+            setCallDevicePreferences({ microphone: devices.microphone, speaker: devices.speaker, camera: devices.camera })
+          }
+        },
+        onDeviceError: message => { if (runtime?.generation === gen) groupCallDeviceError.set(message) },
         onError: message => { if (runtime?.generation === gen) groupCallError.set(message) },
       },
       mobile ? 4 : 9,
@@ -498,7 +508,7 @@ export async function startOrJoinGroupCall(groupId: string, video: boolean): Pro
       syncStateParticipants()
     }
 
-    await media.open({ video, muted: false })
+    await media.open({ video, muted: false, devices: get(callDevicePreferences) })
     if (runtime?.generation !== gen) {
       media.stop()
       return
@@ -548,6 +558,8 @@ export async function leaveGroupCall(): Promise<void> {
   groupCallState.set(null)
   localGroupCallStream.set(null)
   remoteGroupVideos.set(new Map())
+  groupCallDevices.set(null)
+  groupCallDeviceError.set('')
 
   if (!active) return
   clearInterval(active.heartbeatTimer)
@@ -622,6 +634,33 @@ export async function toggleGroupCallScreenShare() {
     await active.media.startScreenShare()
   } catch (error) {
     groupCallError.set(error instanceof Error ? error.message : 'Could not share screen.')
+  }
+}
+
+export async function selectGroupCallDevice(kind: CallDeviceKind, id: string): Promise<void> {
+  const active = runtime
+  if (!active) return
+  groupCallDeviceError.set('')
+  try {
+    await active.media.selectDevice(kind, id)
+  } catch (error) {
+    if (runtime === active) {
+      groupCallDeviceError.set(error instanceof Error ? error.message : 'Could not change media device.')
+    }
+  }
+}
+
+export async function flipGroupCallCamera(): Promise<void> {
+  const active = runtime
+  const st = get(groupCallState)
+  if (!active || !st || !st.camera || st.screenSharing) return
+  groupCallError.set('')
+  try {
+    await active.media.flipCamera()
+  } catch (error) {
+    if (runtime === active) {
+      groupCallError.set(error instanceof Error ? error.message : 'Could not switch camera.')
+    }
   }
 }
 

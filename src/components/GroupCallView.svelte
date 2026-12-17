@@ -3,30 +3,46 @@
   import {
     groupCallState,
     groupCallError,
+    groupCallDevices,
+    groupCallDeviceError,
     localGroupCallStream,
     remoteGroupVideos,
     leaveGroupCall,
     toggleGroupCallMute,
     toggleGroupCallCamera,
     toggleGroupCallScreenShare,
+    selectGroupCallDevice,
+    flipGroupCallCamera,
     setGroupCallFocus,
     dismissGroupCallError,
   } from '../lib/groupCalls'
+  import { isPhoneCameraFlipMode } from '../lib/callDevices'
+  import { callSettings, setCallSettings, shouldMirrorLocalVideo } from '../lib/callSettings'
   import { getPubkey } from '../lib/identity'
+  import CallDeviceControls from './CallDeviceControls.svelte'
   import Avatar from './Avatar.svelte'
   import Name from './Name.svelte'
 
   let localVideoEl = $state<HTMLVideoElement>()
+  let showSettings = $state(false)
+  let settingsCallId = ''
   let now = $state(Date.now())
   const canShareScreen = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  const phoneCameraFlip = isPhoneCameraFlipMode()
   const timer = setInterval(() => { now = Date.now() }, 1000)
   onDestroy(() => clearInterval(timer))
 
   $effect(() => {
+    void $groupCallDevices?.camera
+    void $groupCallDevices?.cameraFacing
     if (localVideoEl) {
       localVideoEl.srcObject = $localGroupCallStream
       void localVideoEl.play().catch(() => {})
     }
+  })
+  $effect(() => {
+    const id = $groupCallState?.callId ?? ''
+    if (id !== settingsCallId) { settingsCallId = id; showSettings = false }
   })
 
   function mountCanvas(node: HTMLElement, canvas: HTMLCanvasElement | undefined) {
@@ -43,6 +59,10 @@
   let duration = $derived(`${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`)
   let speakingSet = $derived(new Set($groupCallState?.speakingPubkeys ?? []))
   let totalCount = $derived(($groupCallState?.participants.length ?? 0) + 1)
+  let localFacingMode = $derived($groupCallDevices?.cameraFacing ?? $localGroupCallStream?.getVideoTracks?.()[0]?.getSettings?.().facingMode ?? null)
+  let canMirrorLocalVideo = $derived(!$groupCallState?.screenSharing && localFacingMode !== 'environment')
+  let localVideoMirrored = $derived(shouldMirrorLocalVideo(Boolean($groupCallState?.screenSharing), localFacingMode, $callSettings.mirrorVideo))
+  let canFlipCamera = $derived(phoneCameraFlip && Boolean($groupCallState?.camera && !$groupCallState?.screenSharing && ($groupCallDevices?.cameras.length ?? 0) >= 2))
 </script>
 
 {#if $groupCallState}
@@ -74,7 +94,7 @@
         {#if ($groupCallState.camera || $groupCallState.screenSharing) && $localGroupCallStream}
           <video
             class="tile-video"
-            class:mirrored={!$groupCallState.screenSharing}
+            class:mirrored={localVideoMirrored}
             bind:this={localVideoEl}
             muted
             autoplay
@@ -120,6 +140,35 @@
       {/each}
     </div>
 
+    {#if showSettings}
+      <div class="quality-panel" role="region" aria-label="Call settings">
+        <CallDeviceControls
+          devices={$groupCallDevices}
+          error={$groupCallDeviceError}
+          showCamera={!phoneCameraFlip}
+          cameraDisabled={$groupCallState.screenSharing}
+          onSelect={selectGroupCallDevice}
+        />
+        {#if canMirrorLocalVideo}
+          <div class="quality-options">
+            <div class="mirror-option">
+              <span>Mirror video</span>
+              <button
+                class="mirror-switch"
+                class:on={$callSettings.mirrorVideo !== false}
+                role="switch"
+                aria-checked={$callSettings.mirrorVideo !== false}
+                aria-label="Mirror video"
+                onclick={() => setCallSettings({ mirrorVideo: $callSettings.mirrorVideo === false })}
+              >
+                <span></span>
+              </button>
+            </div>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
     <div class="call-controls">
       <div>
         <button
@@ -147,6 +196,19 @@
         </button>
         <span>Camera</span>
       </div>
+      {#if canFlipCamera}
+        <div>
+          <button
+            class="round"
+            title="Flip camera"
+            aria-label="Flip camera"
+            onclick={flipGroupCallCamera}
+          >
+            <span class="i-carbon-renew"></span>
+          </button>
+          <span>Flip</span>
+        </div>
+      {/if}
       {#if canShareScreen}
         <div>
           <button
@@ -162,6 +224,18 @@
           <span>{$groupCallState.screenSharing ? 'Stop' : 'Share'}</span>
         </div>
       {/if}
+      <div>
+        <button
+          class="round"
+          title="Call settings"
+          aria-label="Call settings"
+          aria-expanded={showSettings}
+          onclick={() => showSettings = !showSettings}
+        >
+          <span class="i-carbon-settings"></span>
+        </button>
+        <span>Settings</span>
+      </div>
       <div>
         <button
           class="round decline"
@@ -268,6 +342,25 @@
   .round:hover { filter: brightness(1.16); }
   .round.off { background: white; color: #131c20; }
   .round.decline { background: #e34550; }
+  .quality-panel {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 120px;
+    z-index: 3;
+    width: min(340px, calc(100vw - 32px));
+    max-height: calc(100dvh - 180px);
+    overflow-y: auto;
+    padding: 20px;
+    border-radius: 18px;
+    background: #172328f5;
+  }
+  .quality-options { margin-top: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .mirror-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 14px; }
+  .mirror-switch { width: 40px; height: 22px; border-radius: 999px; background: #ffffff30; position: relative; transition: background-color 150ms; flex-shrink: 0; }
+  .mirror-switch.on { background: #22a66d; }
+  .mirror-switch > span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: white; transition: transform 150ms; }
+  .mirror-switch.on > span { transform: translateX(18px); }
   .call-toast {
     position: fixed;
     bottom: 24px;

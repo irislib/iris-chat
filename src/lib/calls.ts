@@ -48,7 +48,17 @@ export async function selectCallDevice(kind: CallDeviceKind, id: string) {
   callDeviceError.set('')
   try { await current.selectDevice(kind, id) }
   catch (error) {
-    if (media === current) callDeviceError.set(error instanceof Error ? error.message : 'Could not change audio device')
+    if (media === current) callDeviceError.set(error instanceof Error ? error.message : 'Could not change media device')
+  }
+}
+
+export async function flipCallCamera() {
+  const current = media, state = get(callState)
+  if (!current || !state?.video || !state.camera || get(callScreenSharing).active || get(callScreenSharing).pending) return
+  callError.set('')
+  try { await current.flipCamera() }
+  catch (error) {
+    if (media === current) callError.set(error instanceof Error ? error.message : 'Could not switch camera')
   }
 }
 
@@ -191,7 +201,7 @@ async function openMedia(video: boolean, capturedSession: CallSession, callId: s
     requestKeyframe: () => { if (isCurrent()) capturedSession.requestKeyframe() },
     stats: stats => { if (isCurrent()) { callMediaStats.set(stats); capturedSession.updateStats(stats.receivedAudio, stats.receivedVideo) } },
     error: fail,
-    devices: devices => { if (isCurrent()) { callDevices.set(devices); setCallDevicePreferences({ microphone: devices.microphone, speaker: devices.speaker }) } },
+    devices: devices => { if (isCurrent()) { callDevices.set(devices); setCallDevicePreferences({ microphone: devices.microphone, speaker: devices.speaker, camera: devices.camera }) } },
     deviceError: message => { if (isCurrent()) callDeviceError.set(message) },
     streamChanged: stream => { if (isCurrent()) localCallStream.set(stream) },
     screenSharing: (active, camera) => {
