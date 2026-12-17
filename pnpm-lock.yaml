@@ -60,8 +60,8 @@ importers:
         specifier: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.81/hashtree-worker-0.4.47.tgz
         version: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.81/hashtree-worker-0.4.47.tgz(nostr-social-graph@https://github.com/mmalmi/nostr-social-graph/releases/download/v4.4.2/nostr-social-graph-4.4.2.tgz(typescript@5.9.3))(typescript@5.9.3)
       '@iris/calls':
-        specifier: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.52/iris-calls-0.1.4.tgz
-        version: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.52/iris-calls-0.1.4.tgz(@fips/core@https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.73/fips-core-0.0.68.tgz)(@noble/hashes@2.4.0)(nostr-tools@2.25.2(typescript@5.9.3))
+        specifier: https://github.com/mmalmi/iris-calls/releases/download/v0.1.0/iris-calls-0.1.5.tgz
+        version: https://github.com/mmalmi/iris-calls/releases/download/v0.1.0/iris-calls-0.1.5.tgz(@fips/core@https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.73/fips-core-0.0.68.tgz)(@noble/hashes@2.4.0)(nostr-tools@2.25.2(typescript@5.9.3))
       '@iris/identity':
         specifier: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.48/iris-identity-0.6.4.tgz
         version: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.48/iris-identity-0.6.4.tgz(nostr-social-graph@https://github.com/mmalmi/nostr-social-graph/releases/download/v4.4.2/nostr-social-graph-4.4.2.tgz(typescript@5.9.3))(typescript@5.9.3)
@@ -1156,9 +1156,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@iris/calls@https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.52/iris-calls-0.1.4.tgz':
-    resolution: {integrity: sha512-ZlNEy2eR3+vNuVkEo+pylKgQN2hLyLf6Wy1VGkIcLZA9m0F7rLHzK1JtEfpXDpM1SW7rPJuqi1U6vrZMQvcHWQ==, tarball: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.52/iris-calls-0.1.4.tgz}
-    version: 0.1.4
+  '@iris/calls@https://github.com/mmalmi/iris-calls/releases/download/v0.1.0/iris-calls-0.1.5.tgz':
+    resolution: {integrity: sha512-nnCibNsN0DxfbtyPDXhXsZYfLWBwn6FVIld8Z1dBvhqqPrzG+LKi8NwvX5Ljqr2Y7v1sJ2TJC9zb2lzsJdhVog==, tarball: https://github.com/mmalmi/iris-calls/releases/download/v0.1.0/iris-calls-0.1.5.tgz}
+    version: 0.1.5
     peerDependencies:
       '@fips/core': '*'
       '@noble/hashes': ^2.0.0
@@ -4429,7 +4429,7 @@ snapshots:
   '@img/sharp-win32-x64@0.35.5':
     optional: true
 
-  '@iris/calls@https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.52/iris-calls-0.1.4.tgz(@fips/core@https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.73/fips-core-0.0.68.tgz)(@noble/hashes@2.4.0)(nostr-tools@2.25.2(typescript@5.9.3))':
+  '@iris/calls@https://github.com/mmalmi/iris-calls/releases/download/v0.1.0/iris-calls-0.1.5.tgz(@fips/core@https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.73/fips-core-0.0.68.tgz)(@noble/hashes@2.4.0)(nostr-tools@2.25.2(typescript@5.9.3))':
     dependencies:
       '@fips/core': https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.73/fips-core-0.0.68.tgz
       '@noble/hashes': 2.4.0
