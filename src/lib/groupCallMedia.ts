@@ -123,6 +123,9 @@ interface SimulcastLayer {
   encoder?: VideoEncoder
   forceKey: boolean
   lastCaptureAt: number
+  svcL1T2: boolean
+  opening: boolean
+  revision: number
 }
 
 /**
@@ -177,6 +180,9 @@ export class GroupCallMedia {
     codec: 'avc1.42e01e',
     forceKey: true,
     lastCaptureAt: 0,
+    svcL1T2: false,
+    opening: false,
+    revision: 0,
   }
   private readonly highLayer: SimulcastLayer = {
     trackId: TRACK_VIDEO_HIGH,
@@ -187,6 +193,9 @@ export class GroupCallMedia {
     codec: 'avc1.42e028',
     forceKey: true,
     lastCaptureAt: 0,
+    svcL1T2: false,
+    opening: false,
+    revision: 0,
   }
   private readonly screenLayer: SimulcastLayer = {
     trackId: TRACK_SCREEN,
@@ -197,6 +206,9 @@ export class GroupCallMedia {
     codec: 'avc1.42e028',
     forceKey: true,
     lastCaptureAt: 0,
+    svcL1T2: false,
+    opening: false,
+    revision: 0,
   }
 
   private readonly remoteAudio = new Map<string, RemoteAudioSlot>()
@@ -426,7 +438,11 @@ export class GroupCallMedia {
     this.ensureLayerEncoder(this.highLayer, this.camera && this.demand.wantHigh)
     this.ensureLayerEncoder(this.screenLayer, this.screenSharing && this.demand.wantScreen)
 
-    const anyVideo = Boolean(this.lowLayer.encoder || this.highLayer.encoder || this.screenLayer.encoder)
+    const anyVideo = Boolean(
+      this.lowLayer.encoder || this.lowLayer.opening
+      || this.highLayer.encoder || this.highLayer.opening
+      || this.screenLayer.encoder || this.screenLayer.opening,
+    )
     if (anyVideo && !this.captureTimer) {
       this.captureTimer = setInterval(() => this.captureVideoTick(), 40)
     } else if (!anyVideo && this.captureTimer) {
@@ -435,19 +451,57 @@ export class GroupCallMedia {
     }
   }
 
+  private layerConfig(layer: SimulcastLayer, withSvc: boolean): VideoEncoderConfig {
+    return {
+      codec: layer.codec,
+      width: layer.width,
+      height: layer.height,
+      bitrate: layer.bitrate,
+      framerate: layer.framerate,
+      latencyMode: 'realtime',
+      bitrateMode: 'constant',
+      avc: { format: 'annexb' },
+      ...(withSvc ? { scalabilityMode: 'L1T2' } : {}),
+    }
+  }
+
   private ensureLayerEncoder(layer: SimulcastLayer, active: boolean) {
     if (!active) {
+      layer.revision++
+      layer.opening = false
+      layer.svcL1T2 = false
       if (layer.encoder && layer.encoder.state !== 'closed') {
         try { layer.encoder.close() } catch { /* ignore */ }
       }
       layer.encoder = undefined
       return
     }
-    if (layer.encoder && layer.encoder.state !== 'closed') return
+    if ((layer.encoder && layer.encoder.state !== 'closed') || layer.opening) return
     layer.forceKey = true
+    layer.opening = true
     const token = this.generation
+    const rev = ++layer.revision
+    void this.openLayerEncoder(layer, token, rev)
+  }
+
+  private async openLayerEncoder(layer: SimulcastLayer, token: number, rev: number) {
+    // Only mark non-key frames discardable when L1T2 temporal scalability is active
+    // and the encoder tags temporalLayerId > 0; dropping non-SVC H.264 P-frames breaks decode until next keyframe.
+    let useSvc = false
+    if (typeof VideoEncoder.isConfigSupported === 'function') {
+      try {
+        useSvc = Boolean((await VideoEncoder.isConfigSupported(this.layerConfig(layer, true))).supported)
+      } catch {
+        useSvc = false
+      }
+    }
+    if (token !== this.generation || this.closed || layer.revision !== rev) {
+      if (layer.revision === rev) layer.opening = false
+      return
+    }
+    layer.svcL1T2 = useSvc
     const encoder = new VideoEncoder({
-      output: chunk => {
+      output: (chunk, metadata) => {
         if (token !== this.generation || this.closed || layer.encoder !== encoder) return
         if (chunk.byteLength === 0 || chunk.byteLength > 262_144) {
           layer.forceKey = true
@@ -456,27 +510,22 @@ export class GroupCallMedia {
         const bytes = new Uint8Array(chunk.byteLength)
         chunk.copyTo(bytes)
         const keyframe = chunk.type === 'key'
+        const temporalId = (metadata as { svc?: { temporalLayerId?: number } } | undefined)?.svc?.temporalLayerId ?? 0
+        const discardable = Boolean(layer.svcL1T2 && !keyframe && temporalId > 0)
         const tsUs = Math.max(0, Math.round(chunk.timestamp))
-        void this.callbacks.send(layer.trackId, bytes, tsUs, { keyframe, discardable: !keyframe }).catch(() => {})
+        void this.callbacks.send(layer.trackId, bytes, tsUs, { keyframe, discardable }).catch(() => {})
       },
       error: () => {
         if (layer.encoder === encoder) layer.encoder = undefined
       },
     })
     try {
-      encoder.configure({
-        codec: layer.codec,
-        width: layer.width,
-        height: layer.height,
-        bitrate: layer.bitrate,
-        framerate: layer.framerate,
-        latencyMode: 'realtime',
-        bitrateMode: 'constant',
-        avc: { format: 'annexb' },
-      })
+      encoder.configure(this.layerConfig(layer, useSvc))
       layer.encoder = encoder
     } catch {
       try { encoder.close() } catch { /* ignore */ }
+    } finally {
+      if (layer.revision === rev) layer.opening = false
     }
   }
 

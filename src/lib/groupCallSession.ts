@@ -115,7 +115,7 @@ export interface GroupCallSessionOptions {
 
 const MAX_GROUP_PEERS = 64
 const MAX_AUDIO_FANOUT = 63
-const MAX_VIDEO_FANOUT = 12
+const MAX_VIDEO_FANOUT = 16
 const MAX_ZERO_HELPER_DIRECT_TARGETS = 4
 const KEY_REQ_COOLDOWN_MS = 500
 const KEYFRAME_COOLDOWN_MS = 500
@@ -247,6 +247,7 @@ export class GroupCallSession {
   private readonly localSubs = new Map<string, PeerSubscription>()
   private readonly helperDemand = new Map<string, TrackId[]>() // helperPeer -> demanded tracks from us
   private readonly lastDirectSubSent = new Map<string, string>()
+  private readonly lastDirectSubTracks = new Map<string, TrackId[]>()
   private readonly lastFwdSubSent = new Map<string, string>()
   private readonly lastFwdSubEntries = new Map<string, ForwarderSubscriptionEntry[]>()
   private readonly lastFwdSubTagSet = new Map<string, Set<number>>()
@@ -263,7 +264,8 @@ export class GroupCallSession {
   private readonly pendingHelperPingAt = new Map<string, number>()
 
   private cachedDemand: PublisherDemand | null = null
-  private cachedRoutes = new Map<string, { mode: CallTopologyMode; primary?: string; standby?: string }>()
+  private cachedBaseRoutes = new Map<string, { mode: CallTopologyMode; primary?: string; standby?: string }>()
+  private cachedHighRoutes = new Map<string, { mode: CallTopologyMode; primary?: string; standby?: string }>()
   private pingSeq = 0
   private localOverloaded = false
 
@@ -324,8 +326,8 @@ export class GroupCallSession {
       audioBundleWindowMs: 10,
       maxConcurrentAudioSpeakers: 4,
       maxAudioQueuePacketsPerSubscriber: 24,
-      maxOutBytesPerSec: 1_600_000,
-      maxOutPacketsPerSec: 1200,
+      maxOutBytesPerSec: Math.max(1_600_000, Math.round((this.uplinkKbps * 1000 * 0.75) / 8)),
+      maxOutPacketsPerSec: 3200,
       onOverloadChange: (overloaded) => {
         if (this.closed || this.localOverloaded === overloaded) return
         this.localOverloaded = overloaded
@@ -358,29 +360,38 @@ export class GroupCallSession {
 
   private invalidateCaches() {
     this.cachedDemand = null
-    this.cachedRoutes.clear()
+    this.cachedBaseRoutes.clear()
+    this.cachedHighRoutes.clear()
   }
 
-  private listenerRouteCached(senderPeer: string, senderTag: number, now?: number) {
+  private listenerRouteCached(senderPeer: string, senderTag: number, trackId: TrackId = TRACK_AUDIO, now?: number) {
+    const highBitrate = trackId === TRACK_VIDEO_HIGH || trackId === TRACK_SCREEN
+    const cache = highBitrate ? this.cachedHighRoutes : this.cachedBaseRoutes
     if (now === undefined) {
-      const hit = this.cachedRoutes.get(senderPeer)
+      const hit = cache.get(senderPeer)
       if (hit) return hit
-      const route = this.topology.listenerHelperForSender(senderPeer, senderTag, this.localPeer, undefined, ROUTE_OPTIONS)
-      this.cachedRoutes.set(senderPeer, route)
+      const route = highBitrate
+        ? this.topology.listenerHelperForTrack(senderPeer, senderTag, trackId, this.localPeer, undefined, ROUTE_OPTIONS)
+        : this.topology.listenerHelperForSender(senderPeer, senderTag, this.localPeer, undefined, ROUTE_OPTIONS)
+      cache.set(senderPeer, route)
       return route
     }
-    const route = this.topology.listenerHelperForSender(senderPeer, senderTag, this.localPeer, now, ROUTE_OPTIONS)
-    this.cachedRoutes.set(senderPeer, route)
+    const route = highBitrate
+      ? this.topology.listenerHelperForTrack(senderPeer, senderTag, trackId, this.localPeer, now, ROUTE_OPTIONS)
+      : this.topology.listenerHelperForSender(senderPeer, senderTag, this.localPeer, now, ROUTE_OPTIONS)
+    cache.set(senderPeer, route)
     return route
   }
 
   private commitHelperForLocal(now = this.clock()): string | undefined {
+    const hdUploads = this.topology.senderUploadHelpersForTrack(this.localPeer, this.localSenderTag, TRACK_VIDEO_HIGH, now, ROUTE_OPTIONS)
+    const hdUploadSet = new Set(hdUploads)
     const uploads = this.topology.senderUploadHelpers(this.localPeer, this.localSenderTag, now, ROUTE_OPTIONS)
     const uploadSet = new Set(uploads)
     const poolSize = this.topology.recommendedHelperPoolSize(this.topology.peerCount(), ROUTE_OPTIONS.targetFanout, ROUTE_OPTIONS.maxPool)
     const pool = this.topology.eligibleHelpers(now).filter(p => p !== this.localPeer && this.admitted.has(p)).slice(0, poolSize)
     if (!pool.length) return undefined
-    return pool.find(p => !uploadSet.has(p)) ?? uploads[1] ?? pool[0]
+    return pool.find(p => !hdUploadSet.has(p)) ?? pool.find(p => !uploadSet.has(p)) ?? uploads[1] ?? pool[0]
   }
 
   private localMaxFanout(): number {
@@ -403,7 +414,8 @@ export class GroupCallSession {
       maxFanout: this.localMaxFanout(),
       overloaded: this.localOverloaded,
     })
-    this.cachedRoutes.clear()
+    this.cachedBaseRoutes.clear()
+    this.cachedHighRoutes.clear()
   }
 
   private ensureTimer() {
@@ -588,6 +600,7 @@ export class GroupCallSession {
     this.localSubs.delete(peer)
     this.helperDemand.delete(peer)
     this.lastDirectSubSent.delete(peer)
+    this.lastDirectSubTracks.delete(peer)
     this.lastFwdSubSent.delete(peer)
     this.lastFwdSubEntries.delete(peer)
     this.lastFwdSubTagSet.delete(peer)
@@ -810,7 +823,7 @@ export class GroupCallSession {
       }
       uploadTargets = prioritized
     } else if (health.mode === 'assisted') {
-      const sharded = this.topology.senderUploadHelpers(this.localPeer, this.localSenderTag, now, ROUTE_OPTIONS)
+      const sharded = this.topology.senderUploadHelpersForTrack(this.localPeer, this.localSenderTag, trackId, now, ROUTE_OPTIONS)
       const demandedHelpers = sharded.filter(h => targets.includes(h))
       uploadTargets = demandedHelpers.length > 0 ? demandedHelpers : (sharded.length > 0 && trackId === TRACK_AUDIO ? sharded : targets)
     } else {
@@ -902,35 +915,61 @@ export class GroupCallSession {
   }
 
   private syncSubscriptionsToPeers(force = false) {
-    const helperEntries = new Map<string, ForwarderSubscriptionEntry[]>()
+    const helperEntries = new Map<string, Map<number, { senderTag: number; tracks: TrackId[] }>>()
+    const addHelperTracks = (helper: string, senderTag: number, addTracks: TrackId[]) => {
+      if (!addTracks.length) return
+      let perSender = helperEntries.get(helper)
+      if (!perSender) {
+        perSender = new Map()
+        helperEntries.set(helper, perSender)
+      }
+      const existing = perSender.get(senderTag)
+      if (existing) {
+        for (const t of addTracks) if (!existing.tracks.includes(t)) existing.tracks.push(t)
+      } else {
+        perSender.set(senderTag, { senderTag, tracks: [...addTracks] })
+      }
+    }
+
     for (const [peer, sub] of this.localSubs) {
       const entry = this.admitted.get(peer)
       if (!entry) continue
       const tracks = subscriptionToTracks(sub)
-      const route = this.listenerRouteCached(peer, entry.senderTag)
-      if (
-        route.mode === 'assisted' &&
-        route.primary &&
-        route.primary !== this.localPeer &&
-        route.primary !== peer &&
-        this.admitted.has(route.primary)
-      ) {
-        const directKey = 'via:' + route.primary
-        if (force || this.lastDirectSubSent.get(peer) !== directKey) {
-          this.lastDirectSubSent.set(peer, directKey)
-          this.sendControl(peer, { type: 'sub', tracks: [] })
+      const baseTracks: TrackId[] = []
+      const highTracks: TrackId[] = []
+      for (const t of tracks) {
+        if (t === TRACK_VIDEO_HIGH || t === TRACK_SCREEN) highTracks.push(t)
+        else baseTracks.push(t)
+      }
+
+      const directTracks: TrackId[] = []
+      const viaHelpers: string[] = []
+      const assignGroup = (group: TrackId[], trackId: TrackId) => {
+        if (!group.length) return
+        const route = this.listenerRouteCached(peer, entry.senderTag, trackId)
+        if (
+          route.mode === 'assisted' &&
+          route.primary &&
+          route.primary !== this.localPeer &&
+          route.primary !== peer &&
+          this.admitted.has(route.primary)
+        ) {
+          addHelperTracks(route.primary, entry.senderTag, group)
+          if (!viaHelpers.includes(route.primary)) viaHelpers.push(route.primary)
+        } else {
+          for (const t of group) directTracks.push(t)
         }
-        if (tracks.length > 0) {
-          const list = helperEntries.get(route.primary) ?? []
-          list.push({ senderTag: entry.senderTag, tracks })
-          helperEntries.set(route.primary, list)
-        }
-      } else {
-        const directKey = 'direct:' + tracks.join(',')
-        if (force || this.lastDirectSubSent.get(peer) !== directKey) {
-          this.lastDirectSubSent.set(peer, directKey)
-          this.sendControl(peer, { type: 'sub', tracks })
-        }
+      }
+      assignGroup(baseTracks, TRACK_AUDIO)
+      if (highTracks.length) assignGroup(highTracks, highTracks[0])
+
+      const directKey = viaHelpers.length > 0 && directTracks.length === 0
+        ? 'via:' + viaHelpers.join(',')
+        : 'direct:' + directTracks.join(',') + (viaHelpers.length > 0 ? '|via:' + viaHelpers.join(',') : '')
+      this.lastDirectSubTracks.set(peer, directTracks)
+      if (force || this.lastDirectSubSent.get(peer) !== directKey) {
+        this.lastDirectSubSent.set(peer, directKey)
+        this.sendControl(peer, { type: 'sub', tracks: directTracks })
       }
     }
 
@@ -942,7 +981,10 @@ export class GroupCallSession {
         this.lastFwdSubTagSet.delete(helper)
         continue
       }
-      const entries = (helperEntries.get(helper) ?? []).sort((a, b) => a.senderTag - b.senderTag)
+      const perSender = helperEntries.get(helper)
+      const entries: ForwarderSubscriptionEntry[] = perSender
+        ? [...perSender.values()].sort((a, b) => a.senderTag - b.senderTag)
+        : []
       const key = entries.map(e => `${e.senderTag}:${e.tracks.join('.')}`).join(';')
       if (!force && this.lastFwdSubSent.get(helper) === key) continue
       if (entries.length > 0) {
@@ -966,10 +1008,9 @@ export class GroupCallSession {
         this.sendControl(helper, { type: 'fwd_sub', entries })
       }
     }
-    for (const [peer, key] of this.lastDirectSubSent) {
-      if (key.startsWith('direct:') && key.length > 7 && this.admitted.has(peer)) {
-        const sub = this.localSubs.get(peer)
-        if (sub) this.sendControl(peer, { type: 'sub', tracks: subscriptionToTracks(sub) })
+    for (const [peer, tracks] of this.lastDirectSubTracks) {
+      if (tracks.length > 0 && this.admitted.has(peer)) {
+        this.sendControl(peer, { type: 'sub', tracks })
       }
     }
   }
@@ -994,6 +1035,9 @@ export class GroupCallSession {
   private activeHelpersInUse(now: number): Set<string> {
     const active = new Set<string>()
     for (const h of this.topology.senderUploadHelpers(this.localPeer, this.localSenderTag, now, ROUTE_OPTIONS)) {
+      if (this.admitted.has(h)) active.add(h)
+    }
+    for (const h of this.topology.senderUploadHelpersForTrack(this.localPeer, this.localSenderTag, TRACK_VIDEO_HIGH, now, ROUTE_OPTIONS)) {
       if (this.admitted.has(h)) active.add(h)
     }
     const commit = this.commitHelperForLocal(now)
@@ -1072,8 +1116,12 @@ export class GroupCallSession {
     if (fromPeer !== senderPeer) {
       const subscribed = this.lastFwdSubTagSet.get(fromPeer)
       if (!subscribed?.has(senderTag)) {
-        const route = this.listenerRouteCached(senderPeer, member.senderTag)
-        if (fromPeer !== route.primary && fromPeer !== route.standby) return
+        const route = this.listenerRouteCached(senderPeer, member.senderTag, peeked.trackId)
+        if (
+          fromPeer !== route.primary
+          && fromPeer !== route.standby
+          && !this.topology.senderUploadHelpersForTrack(senderPeer, member.senderTag, peeked.trackId, now, ROUTE_OPTIONS).includes(fromPeer)
+        ) return
       }
     }
 
@@ -1471,6 +1519,7 @@ export class GroupCallSession {
     this.localSubs.clear()
     this.helperDemand.clear()
     this.lastDirectSubSent.clear()
+    this.lastDirectSubTracks.clear()
     this.lastFwdSubSent.clear()
     this.lastFwdSubEntries.clear()
     this.lastFwdSubTagSet.clear()

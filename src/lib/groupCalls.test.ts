@@ -22,6 +22,7 @@ import {
   TRACK_VIDEO_HIGH,
   isCallV4Bundle,
   isCallV4Packet,
+  peekCallV4Header,
   type CallV4Frame,
 } from '@iris/calls/protocolV4'
 import { isOriginCommitPacket } from '@iris/calls/crypto'
@@ -372,5 +373,97 @@ describe('iris-chat IC04 64-member group calls, @iris/calls 0.1.4 scaling, silen
     expect(get(activeGroupCalls).get(groupId)).toBeUndefined()
 
     resetGroupCalls()
+  })
+
+  it('shards HD video across 3 helpers in a 16-member call while keeping audio on 1 helper', { timeout: 15_000 }, async () => {
+    const N = 16
+    const callId = 'dd'.repeat(16)
+    const ids = await deterministicIdentities(N)
+    const peers = ids.map(id => canonicalCompressedPeer(toHex(id.publicKey)))
+    const owners = Array.from({ length: N }, (_, i) => (i + 1).toString(16).padStart(64, 'b'))
+    const directAll = new Set(peers)
+
+    const handlers = new Map<string, (ctx: { peerId?: string; src: string; payload: Uint8Array }) => void>()
+    const receivedAudio = Array.from({ length: N }, () => 0)
+    const receivedHd = Array.from({ length: N }, () => 0)
+    const sentFrom = Array.from({ length: N }, () => [] as Array<{ dst: string; payload: Uint8Array }>)
+
+    const makeEndpoint = (idx: number): CallEndpoint => {
+      const myPeer = peers[idx]
+      return {
+        sendDatagram: async ({ dst, payload }) => {
+          const dstNorm = canonicalCompressedPeer(dst)
+          const copy = payload.slice()
+          sentFrom[idx].push({ dst: dstNorm, payload: copy })
+          const handler = handlers.get(dstNorm)
+          if (handler) queueMicrotask(() => handler({ peerId: myPeer.slice(2), src: myPeer, payload: copy }))
+        },
+        registerService: (_port, handler) => {
+          handlers.set(myPeer, handler)
+          return () => { handlers.delete(myPeer) }
+        },
+      }
+    }
+
+    // Peer 0 = presenter (mobile/non-helper), Peers 1..4 = foreground desktop helpers, Peers 5..15 = mobile viewers.
+    const sessions = peers.map((_, idx) => new GroupCallSession({
+      callId,
+      ephemeralIdentity: ids[idx],
+      endpoint: makeEndpoint(idx),
+      mobile: idx < 1 || idx > 4,
+      uplinkKbps: idx >= 1 && idx <= 4 ? 30_000 : 4_000,
+      getDirectPeers: () => directAll,
+      enableTimer: false,
+      callbacks: {
+        onMedia: (_from, frame) => {
+          if (frame.trackId === TRACK_AUDIO) receivedAudio[idx]++
+          if (frame.trackId === TRACK_VIDEO_HIGH) receivedHd[idx]++
+        },
+      },
+    }))
+
+    try {
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) {
+          if (i === j) continue
+          sessions[i].admitMember({
+            memberPubkey: owners[j],
+            ephemeralPeer: peers[j],
+            videoEnabled: j === 0,
+            screenSharing: false,
+            muted: false,
+          })
+        }
+        if (i !== 0) sessions[i].setFocusedPeer(peers[0])
+      }
+      await new Promise(r => setTimeout(r, 80))
+
+      sentFrom[0].length = 0
+      await sessions[0].sendMediaFrame(TRACK_AUDIO, new Uint8Array(40).fill(0x33), 20_000, { keyframe: true })
+      await sessions[0].sendMediaFrame(TRACK_VIDEO_HIGH, new Uint8Array(4500).fill(0x44), 33_000, { keyframe: true })
+      await new Promise(r => setTimeout(r, 60))
+
+      const audioTargets = new Set(
+        sentFrom[0]
+          .filter(p => isCallV4Packet(p.payload) && peekCallV4Header(p.payload)?.trackId === TRACK_AUDIO)
+          .map(p => p.dst),
+      )
+      const hdTargets = new Set(
+        sentFrom[0]
+          .filter(p => isCallV4Packet(p.payload) && peekCallV4Header(p.payload)?.trackId === TRACK_VIDEO_HIGH)
+          .map(p => p.dst),
+      )
+
+      expect(audioTargets.size).toBe(1)
+      expect(hdTargets.size).toBe(3)
+      for (const h of audioTargets) expect(hdTargets.has(h)).toBe(true)
+
+      for (let i = 1; i < N; i++) {
+        expect(receivedAudio[i]).toBeGreaterThanOrEqual(1)
+        expect(receivedHd[i]).toBeGreaterThanOrEqual(1)
+      }
+    } finally {
+      for (const s of sessions) s.close()
+    }
   })
 })
