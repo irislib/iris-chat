@@ -769,7 +769,7 @@
     })
   }
 
-  async function handleLogout() {
+  async function handleLogout(options: { localOnly?: boolean } = {}) {
     sessionStopping = true
     const deviceClosing = deviceSyncLifecycle?.stop() ?? stopDeviceSync()
     cancelPendingJoin()
@@ -786,7 +786,7 @@
     resetGroupCalls()
     clearGroupData()
     await resetManagers()
-    logout()
+    await logout(options)
     get(nostrClient).runtime.setAccount()
     await clearChatData()
     await clearAttachmentCache()

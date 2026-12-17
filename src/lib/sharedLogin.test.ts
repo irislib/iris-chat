@@ -209,6 +209,19 @@ function createFakeSharedClient(
       updatedAt = Math.max(updatedAt + 1, Date.now())
       return buildSession()
     }),
+    removeAccount: vi.fn(async (pubkey: string) => {
+      const normalized = pubkey.toLowerCase()
+      const index = records.findIndex(r => r.account.pubkey === normalized)
+      if (index === -1) return { removed: false, session: buildSession() }
+      records.splice(index, 1)
+      if (activePubkey === normalized) {
+        const fallback = records.at(-1)?.account.pubkey ?? null
+        activePubkey = fallback
+        status = fallback ? 'active' : 'signed_out'
+        updatedAt = Math.max(updatedAt + 1, Date.now())
+      }
+      return { removed: true, session: buildSession() }
+    }),
     getPublicKey: vi.fn(async (expected: string) => {
       const found = records.find(r => r.account.pubkey === expected.toLowerCase())
       if (!found) throw new Error('Account not found')
@@ -327,12 +340,85 @@ describe('iris-chat shared login signer and origin gating', () => {
     expect(get(identity)?.pubkey).toBe(carolPk)
     expect(get(identity)?.isSharedLogin).toBe(true)
 
-    // Sync logout writes signed_out and notifies login.iris.to.
-    logout()
+    // Logout writes signed_out and awaits notifying login.iris.to for shared sessions.
+    await logout()
     expect(get(identity)).toBeNull()
     expect(readSharedLoginSelection()).toEqual({ kind: 'signed_out' })
     expect(fakeClient.signOut).toHaveBeenCalledTimes(1)
     expect(await autoLogin()).toBe(false)
+  })
+
+  it('keeps cached shared session when resolveStartupSession reports bridge unavailable', async () => {
+    const storage = memoryStorage()
+    stubChatOrigin(storage)
+
+    const aliceSk = generateSecretKey()
+    const alicePk = getPublicKey(aliceSk)
+    const fakeClient = createFakeSharedClient([{ sk: aliceSk, name: 'Alice' }])
+    mockedClientRef.current = fakeClient
+
+    expect(await autoLogin()).toBe(true)
+    expect(get(identity)?.pubkey).toBe(alicePk)
+    expect(get(identity)?.displayName).toBe('Alice')
+    expect(storage.getItem('iris-chat-identity')).toBe(`shared:${alicePk}`)
+
+    // Reload while login.iris.to bridge is offline/timed out: keep cached shared session gracefully.
+    identity.set(null)
+    destroySharedLoginClient()
+    mockedClientRef.current = {
+      origin: 'https://login.iris.to',
+      getSession: vi.fn(async () => { throw new SharedLoginUnavailableError('Bridge timed out') }),
+      createEventSigner: fakeClient.createEventSigner,
+      destroy: vi.fn(),
+    }
+
+    expect(await autoLogin()).toBe(true)
+    expect(get(identity)?.pubkey).toBe(alicePk)
+    expect(get(identity)?.isSharedLogin).toBe(true)
+    expect(get(identity)?.displayName).toBe('Alice')
+    expect(storage.getItem('iris-chat-identity')).toBe(`shared:${alicePk}`)
+  })
+
+  it('passes localOnly: true on logout for local privkey, NIP-07, and linked-device accounts', async () => {
+    const storage = memoryStorage()
+    const extSk = generateSecretKey()
+    const extPk = getPublicKey(extSk)
+    stubChatOrigin(storage, {
+      nostr: {
+        getPublicKey: async () => extPk,
+        signEvent: async (draft: EventTemplate) => finalizeEvent(draft, extSk),
+      },
+    })
+
+    const aliceSk = generateSecretKey()
+    const fakeClient = createFakeSharedClient([{ sk: aliceSk, name: 'Alice' }])
+    mockedClientRef.current = fakeClient
+
+    // 1. Local privkey logout must NOT call global signOut on login.iris.to.
+    const local = generateNewIdentity()
+    await loginWithPrivkey(local.privkey, 'Local User', false, { localOnly: true })
+    expect(get(identity)?.isSharedLogin).toBe(false)
+    await logout()
+    expect(get(identity)).toBeNull()
+    expect(fakeClient.signOut).not.toHaveBeenCalled()
+    expect(readSharedLoginSelection()).toEqual({ kind: 'signed_out' })
+
+    // 2. Linked device logout must NOT call global signOut on login.iris.to.
+    const linkedOwner = getPublicKey(generateSecretKey())
+    await loginLinkedDevice(linkedOwner, 'Linked')
+    expect(get(identity)?.isLinkedDevice).toBe(true)
+    await logout()
+    expect(get(identity)).toBeNull()
+    expect(fakeClient.signOut).not.toHaveBeenCalled()
+    expect(readSharedLoginSelection()).toEqual({ kind: 'signed_out' })
+
+    // 3. Explicit localOnly logout on a shared account keeps login.iris.to signed in globally.
+    await createSharedIdentity('Shared User')
+    expect(get(identity)?.isSharedLogin).toBe(true)
+    await logout({ localOnly: true })
+    expect(get(identity)).toBeNull()
+    expect(fakeClient.signOut).not.toHaveBeenCalled()
+    expect(readSharedLoginSelection()).toEqual({ kind: 'signed_out' })
   })
 
   it('preserves existing local privkey and linked-device logins even on global sign-out', async () => {

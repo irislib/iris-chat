@@ -4,6 +4,7 @@
   import { bytesToHex, createSharedIdentity, hasNip07, loginWithNip07, loginWithPrivkey, loginWithSharedAccount, generateNewIdentity } from '../lib/identity'
   import { isSharedLoginEnabled, sharedLogin, type SharedLoginAccount } from '../lib/sharedLogin'
   import { isLinkInvite, parseInviteFromHash } from '../lib/chat'
+  import { getAnimalName } from '../lib/animalNames'
   import { getErrorMessage } from '../lib/utils'
   import SignerLogin from './SignerLogin.svelte'
 
@@ -105,6 +106,28 @@
     }
   }
 
+  async function handleRemoveSharedAccount(account: SharedLoginAccount) {
+    if (loading) return
+    const label = account.name || getAnimalName(account.pubkey)
+    if (!confirm(`Remove ${label} from Iris Login?\n\nMake sure you have backed up your secret key before removing this profile from login.iris.to.`)) {
+      return
+    }
+    loading = true
+    error = ''
+    try {
+      const removed = await sharedLogin.removeAccount(account.pubkey)
+      if (!removed) {
+        error = 'Could not remove profile from Iris Login.'
+        return
+      }
+      sharedAccounts = sharedAccounts.filter((item) => item.pubkey !== account.pubkey)
+    } catch (e) {
+      error = getErrorMessage(e, 'Failed to remove profile from Iris Login')
+    } finally {
+      loading = false
+    }
+  }
+
   async function handleGenerateIdentity() {
     loading = true
     error = ''
@@ -201,13 +224,27 @@
 
       <div class="space-y-3 pt-2">
         {#each sharedAccounts as account (account.pubkey)}
-          <button
-            class="btn-secondary w-full flex items-center justify-center gap-2"
-            onclick={() => handleSharedAccountLogin(account)}
-            disabled={loading}
-          >
-            Continue as {account.name || `${account.npub.slice(0, 12)}…`}
-          </button>
+          {@const accountLabel = account.name || getAnimalName(account.pubkey)}
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="btn-secondary flex-1 min-w-0 flex items-center justify-center gap-2"
+              onclick={() => handleSharedAccountLogin(account)}
+              disabled={loading}
+            >
+              <span class="truncate">Continue as {accountLabel}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ghost px-3 text-gray-400 hover:text-red-400 shrink-0"
+              onclick={() => void handleRemoveSharedAccount(account)}
+              disabled={loading}
+              aria-label={`Remove ${accountLabel} from Iris Login`}
+              title="Remove from Iris Login"
+            >
+              <span class="i-carbon-trash-can text-base" aria-hidden="true"></span>
+            </button>
+          </div>
         {/each}
         <button
           class="btn-primary w-full flex items-center justify-center"

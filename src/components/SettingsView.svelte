@@ -5,7 +5,7 @@
   import { getNotificationSupportError, requestNotificationPermission } from '../lib/notificationPermission'
   import { subscribeToDMNotifications, unsubscribeFromDMNotifications, NotificationService, type NotificationSubscription } from '../lib/notifications'
   import { identity, getPrivkeyHex, updateOwnProfile, publishOwnBlossomServerList } from '../lib/identity'
-  import { getSharedLoginBackupUrl } from '../lib/sharedLogin'
+  import { getSharedLoginBackupUrl, getSharedLoginOrigin, sharedLogin } from '../lib/sharedLogin'
   import { nip19 } from 'nostr-tools'
   import { minidenticon } from 'minidenticons'
   import Avatar from './Avatar.svelte'
@@ -61,7 +61,7 @@
     page: SettingsPage | null
     onNavigate: (page: SettingsPage) => void
     onBack: () => void
-    onLogout: () => void
+    onLogout: (options?: { localOnly?: boolean }) => void | Promise<void>
   }
 
   let { page, onNavigate, onBack, onLogout }: Props = $props()
@@ -78,9 +78,32 @@
     onNavigate(destination)
   }
 
+  let removingSharedAccount = $state(false)
+
   function handleLogout() {
     if (confirm('Sign out?\n\nYour profile and chats will be removed from this browser. Your other devices are not affected. Make sure you have your secret key or another linked device before continuing.')) {
-      onLogout()
+      void onLogout()
+    }
+  }
+
+  async function handleRemoveSharedAccount() {
+    if (!$identity?.isSharedLogin || !$identity.pubkey || removingSharedAccount) return
+    if (!confirm('Remove this profile from Iris Login?\n\nThis removes the saved profile from login.iris.to and signs you out on this browser. Make sure you have backed up your secret key before continuing.')) {
+      return
+    }
+    removingSharedAccount = true
+    statusMessage = null
+    try {
+      const removed = await sharedLogin.removeAccount($identity.pubkey)
+      if (!removed) {
+        statusMessage = { type: 'error', text: 'Could not remove this profile from Iris Login.' }
+        return
+      }
+      await onLogout({ localOnly: true })
+    } catch (error) {
+      statusMessage = { type: 'error', text: getErrorMessage(error, 'Failed to remove profile from Iris Login') }
+    } finally {
+      removingSharedAccount = false
     }
   }
 
@@ -857,16 +880,24 @@
               </p>
             </div>
           {:else if $identity.isSharedLogin && npub}
-            <div class="mt-4 pt-4 border-t border-surface-lighter">
-              <span class="text-sm text-gray-400 block mb-2">Secret Key Backup</span>
+            <div class="mt-4 pt-4 border-t border-surface-lighter space-y-2">
+              <span class="text-sm text-gray-400 block">Secret Key Backup</span>
               <a
-                href={getSharedLoginBackupUrl(npub)}
+                href={getSharedLoginBackupUrl(npub, getSharedLoginOrigin())}
                 target="_blank"
                 rel="noopener noreferrer"
                 class="btn-secondary w-full inline-flex items-center justify-center"
               >
                 Back up on login.iris.to
               </a>
+              <button
+                type="button"
+                class="btn-ghost w-full text-red-400 hover:text-red-300"
+                onclick={() => void handleRemoveSharedAccount()}
+                disabled={removingSharedAccount}
+              >
+                {removingSharedAccount ? 'Removing…' : 'Remove from Iris Login'}
+              </button>
             </div>
           {/if}
 

@@ -431,6 +431,7 @@ export async function autoLogin(displayName: string | null = null): Promise<bool
       if (!isSharedLoginEnabled()) {
         return false
       }
+      const startupEpoch = sharedLogin.getUserEpoch()
       const resolution = await sharedLogin.resolveStartupSession({
         currentAccountKind: 'shared',
         currentPubkey: ownerPubkey,
@@ -451,12 +452,25 @@ export async function autoLogin(displayName: string | null = null): Promise<bool
         clearLocalProfile()
         return false
       }
-      if (!resolution.unavailable) {
-        const kept = resolution.accounts.find((account) => account.pubkey === ownerPubkey)
-        if (kept && sharedLogin.readSelection()?.kind === 'shared') {
-          activateSharedAccount(kept, displayName ?? kept.name ?? resolveLocalProfileName(kept.pubkey), false)
-          return true
-        }
+      if (sharedLogin.getUserEpoch() !== startupEpoch) {
+        return false
+      }
+      if (resolution.unavailable) {
+        const selection = sharedLogin.readSelection()
+        const cachedName = selection?.kind === 'shared' && selection.pubkey === ownerPubkey
+          ? selection.name
+          : undefined
+        activateSharedAccount(
+          { pubkey: ownerPubkey, ...(cachedName ? { name: cachedName } : {}) },
+          displayName ?? cachedName ?? resolveLocalProfileName(ownerPubkey),
+          false,
+        )
+        return true
+      }
+      const kept = resolution.accounts.find((account) => account.pubkey === ownerPubkey)
+      if (kept && sharedLogin.readSelection()?.kind === 'shared') {
+        activateSharedAccount(kept, displayName ?? kept.name ?? resolveLocalProfileName(kept.pubkey), false)
+        return true
       }
       return false
     }
@@ -512,14 +526,20 @@ export async function autoLogin(displayName: string | null = null): Promise<bool
   return false
 }
 
-export function logout(): void {
+export async function logout(options: { localOnly?: boolean } = {}): Promise<void> {
+  const currentIdentity = get(identity)
+  const storedIdentity = loadStoredIdentity()
+  const wasSharedLogin = currentIdentity
+    ? Boolean(currentIdentity.isSharedLogin)
+    : Boolean(storedIdentity?.startsWith(SHARED_IDENTITY_PREFIX))
+
   client.runtime.setAccount()
   client.signer = undefined
   identity.set(null)
   clearStoredIdentity()
   clearLocalProfile()
   if (isSharedLoginEnabled()) {
-    void sharedLogin.signOut()
+    await sharedLogin.signOut({ localOnly: options.localOnly || !wasSharedLogin })
   }
 }
 
