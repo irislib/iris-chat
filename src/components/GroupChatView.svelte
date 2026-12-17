@@ -28,6 +28,9 @@
   import { isChatMuted } from '../lib/chatMutePolicy'
   import DisappearingMessagesModal from './DisappearingMessagesModal.svelte'
   import EmojiPicker from './EmojiPicker.svelte'
+  import { callSettings } from '../lib/callSettings'
+  import { callState } from '../lib/calls'
+  import { activeGroupCalls, groupCallState, startOrJoinGroupCall } from '../lib/groupCalls'
 
   interface Props {
     group: Group
@@ -397,6 +400,31 @@
       </div>
     </button>
 
+    {#if !removed && group.accepted === true}
+      {#if $callSettings.video}
+        <button
+          class="chat-header-button"
+          aria-label="Group video call"
+          title="Group video call"
+          disabled={(!!$callState && $callState.status !== 'ended') || !!$groupCallState}
+          onclick={() => startOrJoinGroupCall(group.id, true)}
+        >
+          <span class="i-carbon-video-filled text-xl"></span>
+        </button>
+      {/if}
+      {#if $callSettings.voice}
+        <button
+          class="chat-header-button"
+          aria-label="Group voice call"
+          title="Group voice call"
+          disabled={(!!$callState && $callState.status !== 'ended') || !!$groupCallState}
+          onclick={() => startOrJoinGroupCall(group.id, false)}
+        >
+          <span class="i-carbon-phone-filled text-xl"></span>
+        </button>
+      {/if}
+    {/if}
+
     <!-- Menu -->
     <div class="relative">
       <button
@@ -452,6 +480,28 @@
   {#if disappearingNotice}
     <div class="px-4 py-2 border-b border-surface-lighter bg-surface text-sm text-primary">
       {disappearingNotice}
+    </div>
+  {/if}
+
+  {#if !removed && group.accepted === true && $groupCallState?.groupId !== group.id && $activeGroupCalls.get(group.id)}
+    {@const liveGroupCall = $activeGroupCalls.get(group.id)!}
+    <div class="px-4 py-2.5 bg-emerald-950/60 border-b border-emerald-500/30 flex items-center justify-between gap-3 flex-shrink-0" data-testid="group-call-banner">
+      <div class="flex items-center gap-2 text-sm text-emerald-100 min-w-0">
+        <span class="i-carbon-phone-filled text-emerald-400 flex-shrink-0"></span>
+        <span class="truncate">Call in progress · {liveGroupCall.participants.length} {liveGroupCall.participants.length === 1 ? 'person' : 'people'}</span>
+      </div>
+      <div class="flex items-center gap-2 flex-shrink-0">
+        {#if $callSettings.voice}
+          <button class="btn-primary text-xs py-1 px-3" disabled={(!!$callState && $callState.status !== 'ended') || !!$groupCallState} onclick={() => startOrJoinGroupCall(group.id, false)}>
+            Join
+          </button>
+        {/if}
+        {#if $callSettings.video}
+          <button class="btn-ghost text-xs py-1 px-2.5" disabled={(!!$callState && $callState.status !== 'ended') || !!$groupCallState} onclick={() => startOrJoinGroupCall(group.id, true)} aria-label="Join with video">
+            <span class="i-carbon-video-filled"></span>
+          </button>
+        {/if}
+      </div>
     </div>
   {/if}
 

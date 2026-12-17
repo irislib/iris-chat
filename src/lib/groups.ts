@@ -1,4 +1,6 @@
 import { parseSerializedGroupRuntimeRumor } from './groupWake'
+import { GROUP_CALL_SIGNAL_KIND } from './groupCallSignal'
+import { handleGroupRosterChanged, handleIncomingGroupCallSignal, registerGroupCallTransport } from './groupCalls'
 import { acceptChat, groupRequestAccepted, loadMessageRequestDecisions, messageRequests } from './messageRequests'
 import { restoreStoredRequestAcceptances, restoreOwnReactionAcceptance } from './requestActivity'
 import { saveAuthorizationEvent } from './authorizationSync'
@@ -355,6 +357,7 @@ function applyGroupRosterFact(fact: GroupRosterFact): boolean {
       clearRemoteTyping(`group:${fact.groupId}`)
       cancelGroupPublications(fact.groupId)
     }
+    handleGroupRosterChanged(fact.groupId, updated.members)
     syncNativeGroupTransport(fact.groupId)
   } else {
     if (!validateMetadataCreation(metadata, fact.signerPubkey, myPubkey)) return false
@@ -672,6 +675,7 @@ function mutateGroup(
 
   groups.update((current) => current.set(groupId, updated))
   saveGroupState(updated)
+  handleGroupRosterChanged(groupId, updated.members)
   // Our signed roster echo is deliberately deduplicated. Apply the new members
   // and rotated secret to the local transport before that echo can be ignored.
   syncNativeGroupTransport(groupId)
@@ -930,6 +934,12 @@ async function processGroupEvent(
     } else {
       setRemoteTyping(`group:${groupId}`, rumor.created_at)
     }
+    return
+  }
+
+  if (rumor.kind === GROUP_CALL_SIGNAL_KIND) {
+    const expiresAt = getExpirationTimestampSeconds(rumor)
+    handleIncomingGroupCallSignal(groupId, senderPubkey, rumor.content, expiresAt)
     return
   }
 
@@ -1296,3 +1306,5 @@ export function acceptGroupInvitation(groupId: string): void {
 
   syncNativeGroupTransport(groupId)
 }
+
+registerGroupCallTransport(sendNativeGroupEvent, groupId => get(groups).get(groupId))

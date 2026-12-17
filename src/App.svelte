@@ -6,6 +6,8 @@
   import { onMount } from 'svelte'
   import LoginView from './components/LoginView.svelte'
   import CallView from './components/CallView.svelte'
+  import GroupCallView from './components/GroupCallView.svelte'
+  import { resetGroupCalls } from './lib/groupCalls'
   import Sidebar from './components/Sidebar.svelte'
   import MainContent from './components/MainContent.svelte'
   import SettingsView from './components/SettingsView.svelte'
@@ -780,6 +782,7 @@
     await clearChatPins()
     await deviceClosing
     leaveChat()
+    resetGroupCalls()
     clearGroupData()
     await resetManagers()
     logout()
@@ -1044,3 +1047,4 @@
 {/if}
 
 <CallView />
+<GroupCallView />

@@ -1,0 +1,775 @@
+import { callAudioWorklet } from '@iris/calls/audioWorklet'
+import { CallOpus, isDtxPacket } from '@iris/calls/opus'
+import {
+  FLAG_KEYFRAME,
+  TRACK_AUDIO,
+  TRACK_SCREEN,
+  TRACK_VIDEO_HIGH,
+  TRACK_VIDEO_LOW,
+  type CallV4Frame,
+  type TrackId,
+} from '@iris/calls/protocolV4'
+import { computeAudioRms, type PublisherDemand } from '@iris/calls/subscriptions'
+
+const MAX_REMOTE_AUDIO_DECODERS = 8
+const REMOTE_IDLE_MS = 5000
+const SPEAKING_BADGE_MS = 380
+
+/**
+ * Zero-allocation 8-slot AudioWorklet ring-buffer mixer.
+ * Eliminates per-frame AudioBuffer/BufferSource GC churn and isolates per-speaker jitter.
+ */
+const GROUP_AUDIO_MIXER_WORKLET = `
+const RING_SIZE = 16384;
+const RING_MASK = RING_SIZE - 1;
+const MAX_SLOTS = 8;
+const PREBUFFER_SAMPLES = 1440;
+const MAX_LAG_SAMPLES = 8640;
+
+class GroupAudioMixerProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.closed = false;
+    this.slots = Array.from({ length: MAX_SLOTS }, () => ({
+      buf: new Float32Array(RING_SIZE),
+      read: 0,
+      write: 0,
+      primed: false,
+    }));
+    this.port.onmessage = (event) => {
+      const msg = event.data;
+      if (msg === 'close') { this.closed = true; return; }
+      const s = this.slots[msg.slot];
+      if (!s) return;
+      if (msg.reset) { s.read = 0; s.write = 0; s.primed = false; return; }
+      const pcm = msg.pcm;
+      if (!pcm || !pcm.length) return;
+      const queued = (s.write - s.read) & RING_MASK;
+      if (queued + pcm.length > MAX_LAG_SAMPLES) {
+        s.read = (s.write - PREBUFFER_SAMPLES) & RING_MASK;
+      }
+      for (let i = 0; i < pcm.length; i++) {
+        s.buf[s.write] = pcm[i];
+        s.write = (s.write + 1) & RING_MASK;
+      }
+      if (!s.primed && ((s.write - s.read) & RING_MASK) >= PREBUFFER_SAMPLES) {
+        s.primed = true;
+      }
+    };
+  }
+  process(_inputs, outputs) {
+    if (this.closed) return false;
+    const out = outputs[0]?.[0];
+    if (!out) return true;
+    out.fill(0);
+    let active = 0;
+    for (let k = 0; k < MAX_SLOTS; k++) {
+      const s = this.slots[k];
+      if (!s.primed) continue;
+      let avail = (s.write - s.read) & RING_MASK;
+      if (avail === 0) { s.primed = false; continue; }
+      active++;
+      const n = avail < out.length ? avail : out.length;
+      for (let i = 0; i < n; i++) {
+        out[i] += s.buf[s.read];
+        s.read = (s.read + 1) & RING_MASK;
+      }
+    }
+    if (active > 1) {
+      for (let i = 0; i < out.length; i++) {
+        const x = out[i];
+        if (x > 0.85 || x < -0.85) out[i] = Math.tanh(x);
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('iris-group-audio-mixer', GroupAudioMixerProcessor);
+`
+
+export interface GroupCallMediaCallbacks {
+  send(trackId: TrackId, payload: Uint8Array, timestampUs: number, options?: { keyframe?: boolean; discardable?: boolean }): Promise<number>
+  onLocalStream?(stream: MediaStream | null): void
+  onRemoteVideosChanged?(videos: Map<string, HTMLCanvasElement>): void
+  onSpeakingChanged?(pubkeys: string[]): void
+  onRemoteAudioEnergy?(memberPubkey: string, rms: number): void
+  onScreenSharingChanged?(active: boolean): void
+  onError?(message: string): void
+}
+
+interface RemoteAudioSlot {
+  slot: number
+  opus: CallOpus
+  lastSeq?: number
+  lastPacketMs: number
+}
+
+interface RemoteVideoSlot {
+  canvas: HTMLCanvasElement
+  ctx: CanvasRenderingContext2D | null
+  decoder?: VideoDecoder
+  needKey: boolean
+  lastTrackId: TrackId
+  lastPacketMs: number
+}
+
+interface SimulcastLayer {
+  trackId: TrackId
+  width: number
+  height: number
+  bitrate: number
+  framerate: number
+  codec: string
+  encoder?: VideoEncoder
+  forceKey: boolean
+  lastCaptureAt: number
+}
+
+/**
+ * Multi-party WebCodecs + libopus media engine for IC04 group calls.
+ * - Demand-driven simulcast video encoders (low/high/screen only run when subscribers demand that layer).
+ * - Opus DTX silence suppression (0 bytes/sec during silence).
+ * - Zero-GC 8-slot AudioWorklet ring-buffer playback mixer with soft clipping.
+ * - Bounded lazy per-participant video decoders + canvases.
+ */
+export class GroupCallMedia {
+  private readonly callbacks: GroupCallMediaCallbacks
+  private readonly maxVideoDecoders: number
+
+  private generation = 0
+  private closed = false
+  private muted = false
+  private camera = false
+  private screenSharing = false
+  private demand: PublisherDemand = {
+    wantAudio: false,
+    wantLow: false,
+    wantHigh: false,
+    wantScreen: false,
+    audioTargets: [],
+    lowTargets: [],
+    highTargets: [],
+    screenTargets: [],
+    tracksForPeer: () => [],
+  }
+
+  private stream: MediaStream | null = null
+  private displayStream: MediaStream | null = null
+  private audioContext?: AudioContext
+  private captureNode?: AudioWorkletNode
+  private mixerNode?: AudioWorkletNode
+  private micSource?: MediaStreamAudioSourceNode
+  private encodeOpus?: CallOpus
+  private epoch = performance.now()
+
+  private cameraVideoEl?: HTMLVideoElement
+  private screenVideoEl?: HTMLVideoElement
+  private captureCanvas?: HTMLCanvasElement
+  private captureTimer?: ReturnType<typeof setInterval>
+  private pruneTimer?: ReturnType<typeof setInterval>
+
+  private readonly lowLayer: SimulcastLayer = {
+    trackId: TRACK_VIDEO_LOW,
+    width: 320,
+    height: 180,
+    bitrate: 180_000,
+    framerate: 15,
+    codec: 'avc1.42e01e',
+    forceKey: true,
+    lastCaptureAt: 0,
+  }
+  private readonly highLayer: SimulcastLayer = {
+    trackId: TRACK_VIDEO_HIGH,
+    width: 960,
+    height: 540,
+    bitrate: 1_200_000,
+    framerate: 24,
+    codec: 'avc1.42e028',
+    forceKey: true,
+    lastCaptureAt: 0,
+  }
+  private readonly screenLayer: SimulcastLayer = {
+    trackId: TRACK_SCREEN,
+    width: 1280,
+    height: 720,
+    bitrate: 1_800_000,
+    framerate: 12,
+    codec: 'avc1.42e028',
+    forceKey: true,
+    lastCaptureAt: 0,
+  }
+
+  private readonly remoteAudio = new Map<string, RemoteAudioSlot>()
+  private readonly remoteAudioOpening = new Set<string>()
+  private readonly remoteVideos = new Map<string, RemoteVideoSlot>()
+  private readonly speaking = new Set<string>()
+  private screenEnded = () => { this.stopScreenShare() }
+
+  constructor(callbacks: GroupCallMediaCallbacks, maxVideoDecoders = 9) {
+    this.callbacks = callbacks
+    this.maxVideoDecoders = Math.max(1, maxVideoDecoders)
+  }
+
+  async open(options: { video: boolean; muted?: boolean }): Promise<void> {
+    this.stop()
+    this.closed = false
+    const token = ++this.generation
+    this.muted = options.muted ?? false
+    this.camera = options.video
+    this.epoch = performance.now()
+
+    if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioWorkletNode) {
+      throw new Error('Microphone unavailable. Open Iris in a secure, up-to-date browser.')
+    }
+
+    const opus = await CallOpus.open()
+    if (token !== this.generation) { opus.close(); throw new Error('Call ended') }
+    this.encodeOpus = opus
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 },
+        video: options.video ? { facingMode: { ideal: 'user' }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 24, max: 30 } } : false,
+      })
+      if (token !== this.generation) {
+        stream.getTracks().forEach(t => t.stop())
+        throw new Error('Call ended')
+      }
+      this.stream = stream
+      for (const track of stream.getAudioTracks()) track.enabled = !this.muted
+      for (const track of stream.getVideoTracks()) track.enabled = this.camera
+
+      const context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
+      this.audioContext = context
+
+      const captureUrl = URL.createObjectURL(new Blob([callAudioWorklet], { type: 'text/javascript' }))
+      const mixerUrl = URL.createObjectURL(new Blob([GROUP_AUDIO_MIXER_WORKLET], { type: 'text/javascript' }))
+      try {
+        await context.audioWorklet.addModule(captureUrl)
+        await context.audioWorklet.addModule(mixerUrl)
+      } finally {
+        URL.revokeObjectURL(captureUrl)
+        URL.revokeObjectURL(mixerUrl)
+      }
+      if (token !== this.generation) throw new Error('Call ended')
+
+      const captureNode = new AudioWorkletNode(context, 'iris-call-audio', {
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
+      })
+      this.captureNode = captureNode
+      this.micSource = context.createMediaStreamSource(stream)
+      this.micSource.connect(captureNode)
+
+      const mixerNode = new AudioWorkletNode(context, 'iris-group-audio-mixer', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      })
+      this.mixerNode = mixerNode
+      mixerNode.connect(context.destination)
+
+      captureNode.port.onmessage = event => {
+        if (event.data.playout !== undefined) {
+          captureNode.port.postMessage({ played: true })
+          return
+        }
+        captureNode.port.postMessage({ captured: true })
+        if (token !== this.generation || this.closed || this.muted || !this.demand.wantAudio) return
+        const captureAge = Math.max(0, context.currentTime - event.data.capturedAt)
+        if (captureAge > 0.1) return
+        const pcm: Float32Array = event.data.pcm
+        const bytes = opus.encode(pcm)
+        if (isDtxPacket(bytes)) return
+        const tsUs = Math.max(0, Math.round((performance.now() - this.epoch) * 1000 - captureAge * 1_000_000))
+        void this.callbacks.send(TRACK_AUDIO, bytes, tsUs, { keyframe: true }).catch(() => {})
+      }
+
+      if (options.video) {
+        this.attachCameraElement(stream)
+      }
+
+      await context.resume()
+      this.syncVideoEncoders()
+      this.startTimers()
+      this.callbacks.onLocalStream?.(this.displayStream ?? this.stream)
+    } catch (error) {
+      if (token === this.generation) this.stop()
+      throw error
+    }
+  }
+
+  private attachCameraElement(stream: MediaStream) {
+    if (this.cameraVideoEl) {
+      this.cameraVideoEl.srcObject = null
+    }
+    const video = document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.srcObject = stream
+    void video.play().catch(() => {})
+    this.cameraVideoEl = video
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted
+    for (const track of this.stream?.getAudioTracks() ?? []) {
+      track.enabled = !muted
+    }
+  }
+
+  async setCamera(enabled: boolean): Promise<boolean> {
+    if (this.closed) return false
+    if (!enabled) {
+      this.camera = false
+      for (const track of this.stream?.getVideoTracks() ?? []) track.enabled = false
+      this.syncVideoEncoders()
+      return false
+    }
+    if (!globalThis.VideoEncoder || !globalThis.VideoDecoder) {
+      this.callbacks.onError?.('This browser does not support video calls.')
+      return false
+    }
+    const existing = this.stream?.getVideoTracks().find(t => t.readyState === 'live')
+    if (existing) {
+      existing.enabled = true
+      this.camera = true
+      this.syncVideoEncoders()
+      this.callbacks.onLocalStream?.(this.displayStream ?? this.stream)
+      return true
+    }
+    const camStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'user' }, width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 24, max: 30 } },
+    })
+    if (this.closed) {
+      camStream.getTracks().forEach(t => t.stop())
+      return false
+    }
+    const vTrack = camStream.getVideoTracks()[0]
+    if (!vTrack) return false
+    if (this.stream) {
+      for (const old of this.stream.getVideoTracks()) { this.stream.removeTrack(old); old.stop() }
+      this.stream.addTrack(vTrack)
+      this.attachCameraElement(this.stream)
+    }
+    this.camera = true
+    this.syncVideoEncoders()
+    this.callbacks.onLocalStream?.(this.displayStream ?? this.stream)
+    return true
+  }
+
+  async startScreenShare(): Promise<boolean> {
+    if (this.closed || this.screenSharing) return this.screenSharing
+    if (!navigator.mediaDevices?.getDisplayMedia || !globalThis.VideoEncoder) {
+      throw new Error('Screen sharing is not supported in this browser.')
+    }
+    const display = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15, max: 30 } },
+      audio: false,
+    })
+    if (this.closed) {
+      display.getTracks().forEach(t => t.stop())
+      return false
+    }
+    const track = display.getVideoTracks()[0]
+    if (!track) {
+      display.getTracks().forEach(t => t.stop())
+      return false
+    }
+    track.addEventListener('ended', this.screenEnded, { once: true })
+    this.displayStream = display
+    const video = document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.srcObject = display
+    void video.play().catch(() => {})
+    this.screenVideoEl = video
+    this.screenSharing = true
+    this.syncVideoEncoders()
+    this.callbacks.onScreenSharingChanged?.(true)
+    this.callbacks.onLocalStream?.(this.displayStream)
+    return true
+  }
+
+  stopScreenShare() {
+    if (!this.screenSharing && !this.displayStream) return
+    this.screenSharing = false
+    for (const track of this.displayStream?.getTracks() ?? []) {
+      track.removeEventListener('ended', this.screenEnded)
+      track.stop()
+    }
+    this.displayStream = null
+    if (this.screenVideoEl) {
+      this.screenVideoEl.srcObject = null
+      this.screenVideoEl = undefined
+    }
+    this.syncVideoEncoders()
+    this.callbacks.onScreenSharingChanged?.(false)
+    this.callbacks.onLocalStream?.(this.stream)
+  }
+
+  setDemand(demand: PublisherDemand) {
+    this.demand = demand
+    this.syncVideoEncoders()
+  }
+
+  requestKeyframe(trackId: TrackId) {
+    if (trackId === TRACK_VIDEO_LOW) this.lowLayer.forceKey = true
+    else if (trackId === TRACK_VIDEO_HIGH) this.highLayer.forceKey = true
+    else if (trackId === TRACK_SCREEN) this.screenLayer.forceKey = true
+  }
+
+  private syncVideoEncoders() {
+    if (this.closed || !globalThis.VideoEncoder) return
+    this.ensureLayerEncoder(this.lowLayer, this.camera && this.demand.wantLow)
+    this.ensureLayerEncoder(this.highLayer, this.camera && this.demand.wantHigh)
+    this.ensureLayerEncoder(this.screenLayer, this.screenSharing && this.demand.wantScreen)
+
+    const anyVideo = Boolean(this.lowLayer.encoder || this.highLayer.encoder || this.screenLayer.encoder)
+    if (anyVideo && !this.captureTimer) {
+      this.captureTimer = setInterval(() => this.captureVideoTick(), 40)
+    } else if (!anyVideo && this.captureTimer) {
+      clearInterval(this.captureTimer)
+      this.captureTimer = undefined
+    }
+  }
+
+  private ensureLayerEncoder(layer: SimulcastLayer, active: boolean) {
+    if (!active) {
+      if (layer.encoder && layer.encoder.state !== 'closed') {
+        try { layer.encoder.close() } catch { /* ignore */ }
+      }
+      layer.encoder = undefined
+      return
+    }
+    if (layer.encoder && layer.encoder.state !== 'closed') return
+    layer.forceKey = true
+    const token = this.generation
+    const encoder = new VideoEncoder({
+      output: chunk => {
+        if (token !== this.generation || this.closed || layer.encoder !== encoder) return
+        if (chunk.byteLength === 0 || chunk.byteLength > 262_144) {
+          layer.forceKey = true
+          return
+        }
+        const bytes = new Uint8Array(chunk.byteLength)
+        chunk.copyTo(bytes)
+        const keyframe = chunk.type === 'key'
+        const tsUs = Math.max(0, Math.round(chunk.timestamp))
+        void this.callbacks.send(layer.trackId, bytes, tsUs, { keyframe, discardable: !keyframe }).catch(() => {})
+      },
+      error: () => {
+        if (layer.encoder === encoder) layer.encoder = undefined
+      },
+    })
+    try {
+      encoder.configure({
+        codec: layer.codec,
+        width: layer.width,
+        height: layer.height,
+        bitrate: layer.bitrate,
+        framerate: layer.framerate,
+        latencyMode: 'realtime',
+        bitrateMode: 'constant',
+        avc: { format: 'annexb' },
+      })
+      layer.encoder = encoder
+    } catch {
+      try { encoder.close() } catch { /* ignore */ }
+    }
+  }
+
+  private captureVideoTick() {
+    if (this.closed) return
+    const now = performance.now()
+    if (this.camera && this.cameraVideoEl && this.cameraVideoEl.readyState >= 2) {
+      this.encodeVideoLayer(this.lowLayer, this.cameraVideoEl, now)
+      this.encodeVideoLayer(this.highLayer, this.cameraVideoEl, now)
+    }
+    if (this.screenSharing && this.screenVideoEl && this.screenVideoEl.readyState >= 2) {
+      this.encodeVideoLayer(this.screenLayer, this.screenVideoEl, now)
+    }
+  }
+
+  private encodeVideoLayer(layer: SimulcastLayer, source: HTMLVideoElement, now: number) {
+    const encoder = layer.encoder
+    if (!encoder || encoder.state !== 'configured' || encoder.encodeQueueSize >= 2) return
+    const minIntervalMs = 1000 / layer.framerate
+    if (!layer.forceKey && now - layer.lastCaptureAt < minIntervalMs * 0.9) return
+    layer.lastCaptureAt = now
+
+    if (!this.captureCanvas) this.captureCanvas = document.createElement('canvas')
+    const canvas = this.captureCanvas
+    if (canvas.width !== layer.width || canvas.height !== layer.height) {
+      canvas.width = layer.width
+      canvas.height = layer.height
+    }
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(source, 0, 0, layer.width, layer.height)
+
+    const tsUs = Math.max(0, Math.round((now - this.epoch) * 1000))
+    const frame = new VideoFrame(canvas, { timestamp: tsUs })
+    const keyFrame = layer.forceKey
+    layer.forceKey = false
+    try {
+      encoder.encode(frame, { keyFrame })
+    } catch {
+      layer.forceKey = true
+    } finally {
+      frame.close()
+    }
+  }
+
+  receive(memberPubkey: string, frame: CallV4Frame) {
+    if (this.closed) return
+    if (frame.trackId === TRACK_AUDIO) {
+      this.receiveAudio(memberPubkey, frame)
+      return
+    }
+    this.receiveVideo(memberPubkey, frame)
+  }
+
+  private allocAudioSlot(): number {
+    let used = 0
+    for (const s of this.remoteAudio.values()) used |= 1 << s.slot
+    for (let i = 0; i < MAX_REMOTE_AUDIO_DECODERS; i++) {
+      if ((used & (1 << i)) === 0) return i
+    }
+    return 0
+  }
+
+  private receiveAudio(memberPubkey: string, frame: CallV4Frame) {
+    const now = performance.now()
+    const existing = this.remoteAudio.get(memberPubkey)
+    if (!existing) {
+      if (this.remoteAudioOpening.has(memberPubkey)) return
+      if (this.remoteAudio.size >= MAX_REMOTE_AUDIO_DECODERS) {
+        let oldestKey: string | undefined
+        let oldestAt = Infinity
+        for (const [k, v] of this.remoteAudio) {
+          if (v.lastPacketMs < oldestAt) { oldestAt = v.lastPacketMs; oldestKey = k }
+        }
+        if (oldestKey) {
+          const evicted = this.remoteAudio.get(oldestKey)!
+          evicted.opus.close()
+          this.mixerNode?.port.postMessage({ slot: evicted.slot, reset: true })
+          this.remoteAudio.delete(oldestKey)
+        }
+      }
+      this.remoteAudioOpening.add(memberPubkey)
+      const token = this.generation
+      void CallOpus.open().then(opus => {
+        this.remoteAudioOpening.delete(memberPubkey)
+        if (token !== this.generation || this.closed) { opus.close(); return }
+        const slotState: RemoteAudioSlot = { slot: this.allocAudioSlot(), opus, lastPacketMs: performance.now() }
+        this.remoteAudio.set(memberPubkey, slotState)
+        this.decodeRemoteAudio(memberPubkey, slotState, frame, performance.now())
+      }).catch(() => {
+        this.remoteAudioOpening.delete(memberPubkey)
+      })
+      return
+    }
+    this.decodeRemoteAudio(memberPubkey, existing, frame, now)
+  }
+
+  private decodeRemoteAudio(memberPubkey: string, slotState: RemoteAudioSlot, frame: CallV4Frame, now: number) {
+    const resetWindow = slotState.lastSeq !== undefined && (now - slotState.lastPacketMs > 1200 || (slotState.lastSeq > 32 && frame.seq < 16))
+    if (slotState.lastSeq !== undefined && ((frame.seq - slotState.lastSeq) | 0) <= 0 && !resetWindow) return
+    if (resetWindow) {
+      this.mixerNode?.port.postMessage({ slot: slotState.slot, reset: true })
+    }
+    slotState.lastSeq = frame.seq
+    slotState.lastPacketMs = now
+
+    if (!this.speaking.has(memberPubkey)) {
+      this.speaking.add(memberPubkey)
+      this.callbacks.onSpeakingChanged?.([...this.speaking])
+    }
+
+    const decoded = slotState.opus.decode(frame.payload)
+    if (!decoded || !decoded.length || !this.mixerNode) return
+    const rms = computeAudioRms(decoded)
+    if (rms > 0.004) this.callbacks.onRemoteAudioEnergy?.(memberPubkey, rms)
+    const copy = new Float32Array(decoded.length)
+    copy.set(decoded)
+    this.mixerNode.port.postMessage({ slot: slotState.slot, pcm: copy }, [copy.buffer])
+  }
+
+  private receiveVideo(memberPubkey: string, frame: CallV4Frame) {
+    if (!globalThis.VideoDecoder) return
+    const now = performance.now()
+    const isKey = (frame.flags & FLAG_KEYFRAME) !== 0
+    let slot = this.remoteVideos.get(memberPubkey)
+    if (!slot) {
+      if (!isKey) return
+      if (this.remoteVideos.size >= this.maxVideoDecoders) {
+        let oldestKey: string | undefined
+        let oldestAt = Infinity
+        for (const [k, v] of this.remoteVideos) {
+          if (v.lastPacketMs < oldestAt) { oldestAt = v.lastPacketMs; oldestKey = k }
+        }
+        if (oldestKey) this.dropRemoteVideo(oldestKey)
+      }
+      const canvas = document.createElement('canvas')
+      slot = {
+        canvas,
+        ctx: canvas.getContext('2d'),
+        needKey: true,
+        lastTrackId: frame.trackId,
+        lastPacketMs: now,
+      }
+      this.remoteVideos.set(memberPubkey, slot)
+      this.emitRemoteVideos()
+    }
+    if (slot.lastTrackId !== frame.trackId) {
+      slot.lastTrackId = frame.trackId
+      slot.needKey = true
+    }
+    if (slot.needKey && !isKey) return
+    slot.lastPacketMs = now
+
+    if (!slot.decoder || slot.decoder.state === 'closed') {
+      const target = slot
+      const decoder = new VideoDecoder({
+        output: vf => {
+          try {
+            if (target.canvas.width !== vf.displayWidth || target.canvas.height !== vf.displayHeight) {
+              target.canvas.width = vf.displayWidth
+              target.canvas.height = vf.displayHeight
+            }
+            target.ctx?.drawImage(vf, 0, 0, target.canvas.width, target.canvas.height)
+          } finally {
+            vf.close()
+          }
+        },
+        error: () => {
+          target.decoder = undefined
+          target.needKey = true
+        },
+      })
+      try {
+        decoder.configure({ codec: 'avc1.42e028', optimizeForLatency: true })
+        slot.decoder = decoder
+      } catch {
+        try { decoder.close() } catch { /* ignore */ }
+        return
+      }
+    }
+    if (slot.decoder.decodeQueueSize >= 4) {
+      slot.needKey = true
+      return
+    }
+    slot.needKey = false
+    try {
+      slot.decoder.decode(new EncodedVideoChunk({
+        type: isKey ? 'key' : 'delta',
+        timestamp: frame.timestampUs,
+        data: frame.payload,
+      }))
+    } catch {
+      slot.needKey = true
+    }
+  }
+
+  private dropRemoteVideo(memberPubkey: string) {
+    const slot = this.remoteVideos.get(memberPubkey)
+    if (!slot) return
+    if (slot.decoder && slot.decoder.state !== 'closed') {
+      try { slot.decoder.close() } catch { /* ignore */ }
+    }
+    this.remoteVideos.delete(memberPubkey)
+    this.emitRemoteVideos()
+  }
+
+  private emitRemoteVideos() {
+    const out = new Map<string, HTMLCanvasElement>()
+    for (const [k, v] of this.remoteVideos) out.set(k, v.canvas)
+    this.callbacks.onRemoteVideosChanged?.(out)
+  }
+
+  removeParticipant(memberPubkey: string) {
+    const audio = this.remoteAudio.get(memberPubkey)
+    if (audio) {
+      audio.opus.close()
+      this.mixerNode?.port.postMessage({ slot: audio.slot, reset: true })
+      this.remoteAudio.delete(memberPubkey)
+    }
+    if (this.speaking.delete(memberPubkey)) {
+      this.callbacks.onSpeakingChanged?.([...this.speaking])
+    }
+    this.dropRemoteVideo(memberPubkey)
+  }
+
+  private startTimers() {
+    if (this.pruneTimer) return
+    this.pruneTimer = setInterval(() => {
+      const now = performance.now()
+      let speakingChanged = false
+      for (const [pk, slot] of this.remoteAudio) {
+        if (now - slot.lastPacketMs > SPEAKING_BADGE_MS && this.speaking.delete(pk)) {
+          speakingChanged = true
+        }
+        if (now - slot.lastPacketMs > REMOTE_IDLE_MS) {
+          slot.opus.close()
+          this.mixerNode?.port.postMessage({ slot: slot.slot, reset: true })
+          this.remoteAudio.delete(pk)
+        }
+      }
+      if (speakingChanged) this.callbacks.onSpeakingChanged?.([...this.speaking])
+
+      let videoChanged = false
+      for (const [pk, slot] of this.remoteVideos) {
+        if (now - slot.lastPacketMs > REMOTE_IDLE_MS) {
+          if (slot.decoder && slot.decoder.state !== 'closed') {
+            try { slot.decoder.close() } catch { /* ignore */ }
+          }
+          this.remoteVideos.delete(pk)
+          videoChanged = true
+        }
+      }
+      if (videoChanged) this.emitRemoteVideos()
+    }, 300)
+  }
+
+  stop() {
+    this.closed = true
+    this.generation++
+    clearInterval(this.captureTimer); this.captureTimer = undefined
+    clearInterval(this.pruneTimer); this.pruneTimer = undefined
+    for (const layer of [this.lowLayer, this.highLayer, this.screenLayer]) {
+      if (layer.encoder && layer.encoder.state !== 'closed') {
+        try { layer.encoder.close() } catch { /* ignore */ }
+      }
+      layer.encoder = undefined
+    }
+    this.stopScreenShare()
+    for (const track of this.stream?.getTracks() ?? []) track.stop()
+    this.stream = null
+    if (this.cameraVideoEl) { this.cameraVideoEl.srcObject = null; this.cameraVideoEl = undefined }
+    try { this.micSource?.disconnect() } catch { /* ignore */ }
+    this.micSource = undefined
+    try { this.captureNode?.port.postMessage('close') } catch { /* ignore */ }
+    this.captureNode?.port.close(); this.captureNode?.disconnect(); this.captureNode = undefined
+    try { this.mixerNode?.port.postMessage('close') } catch { /* ignore */ }
+    this.mixerNode?.port.close(); this.mixerNode?.disconnect(); this.mixerNode = undefined
+    this.encodeOpus?.close(); this.encodeOpus = undefined
+    for (const slot of this.remoteAudio.values()) slot.opus.close()
+    this.remoteAudio.clear()
+    this.remoteAudioOpening.clear()
+    for (const slot of this.remoteVideos.values()) {
+      if (slot.decoder && slot.decoder.state !== 'closed') {
+        try { slot.decoder.close() } catch { /* ignore */ }
+      }
+    }
+    this.remoteVideos.clear()
+    this.speaking.clear()
+    const ctx = this.audioContext
+    this.audioContext = undefined
+    void ctx?.close().catch(() => {})
+    this.callbacks.onLocalStream?.(null)
+    this.callbacks.onRemoteVideosChanged?.(new Map())
+    this.callbacks.onSpeakingChanged?.([])
+  }
+}

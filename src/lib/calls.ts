@@ -16,10 +16,15 @@ import { createProfileStore, getProfileName } from './profile'
 import { getAnimalName } from './animalNames'
 import { getPubkey } from './identity'
 import { contactMemory } from './contactMemory'
+import { hasActiveGroupCall, registerOneToOneCallGuard } from './groupCalls'
 const ringtone = new CallRingtone()
 const callNotification = new CallNotification()
 
 export const callState = writable<CallState | null>(null)
+registerOneToOneCallGuard(() => {
+  const s = get(callState)
+  return Boolean(s && s.status !== 'ended')
+})
 export const callError = writable('')
 export const callScreenSharing = writable({ active: false, pending: false })
 export const callMediaStats = writable<CallMediaStats | null>(null)
@@ -216,6 +221,7 @@ async function openMedia(video: boolean, capturedSession: CallSession, callId: s
 }
 export async function startCall(owner: string, video: boolean) {
   if (starting || (get(callState) && get(callState)?.status !== 'ended')) return
+  if (hasActiveGroupCall()) { callError.set('Leave your group call before starting a new call.'); return }
   starting = true
   callError.set('')
   let startedId: string | undefined
@@ -247,6 +253,7 @@ export async function startCall(owner: string, video: boolean) {
 }
 export async function answerCall(video: boolean) {
   callError.set('')
+  if (hasActiveGroupCall()) { callError.set('Leave your group call before answering.'); return }
   const current = session, state = get(callState)
   if (!current || state?.direction !== 'incoming' || state.status !== 'ringing' || answersInFlight.has(state.id)) return
   if (!current.checkContact()) return
