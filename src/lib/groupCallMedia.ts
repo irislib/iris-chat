@@ -1,3 +1,4 @@
+import { VoiceCompressor } from '@iris/calls/audio'
 import { callAudioWorklet } from '@iris/calls/audioWorklet'
 import { CallOpus, isDtxPacket } from '@iris/calls/opus'
 import {
@@ -166,6 +167,7 @@ export class GroupCallMedia {
   private mixerNode?: AudioWorkletNode
   private micSource?: MediaStreamAudioSourceNode
   private encodeOpus?: CallOpus
+  private voiceCompressor = new VoiceCompressor({ sampleRate: 48000 })
   private epoch = performance.now()
 
   private cameraVideoEl?: HTMLVideoElement
@@ -267,6 +269,7 @@ export class GroupCallMedia {
       camera: options.devices?.camera ?? '',
     }
     this.epoch = performance.now()
+    this.voiceCompressor.reset()
 
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioWorkletNode) {
       throw new Error('Microphone unavailable. Open Iris in a secure, up-to-date browser.')
@@ -331,6 +334,7 @@ export class GroupCallMedia {
         const captureAge = Math.max(0, context.currentTime - event.data.capturedAt)
         if (captureAge > 0.1) return
         const pcm: Float32Array = event.data.pcm
+        this.voiceCompressor.processInPlace(pcm)
         const bytes = opus.encode(pcm)
         if (isDtxPacket(bytes)) return
         const tsUs = Math.max(0, Math.round((performance.now() - this.epoch) * 1000 - captureAge * 1_000_000))

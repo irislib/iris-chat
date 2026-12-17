@@ -1,5 +1,6 @@
 import { callEncoding, callVideoFramerate, callVideoSize, type CallQualitySettings } from '@iris/calls/quality'
 import { CallAdaptation } from '@iris/calls/adaptation'
+import { VoiceCompressor } from '@iris/calls/audio'
 import { callAudioWorklet } from '@iris/calls/audioWorklet'
 import { CallOpus, isDtxPacket } from '@iris/calls/opus'
 import type { CallControl, MediaFrame } from '@iris/calls/protocolV3'
@@ -51,6 +52,7 @@ export class BrowserCallMedia {
   private cameraFacing: 'user' | 'environment' = 'user'
   private devicesChanged = () => { void this.refreshDevices().catch(() => this.callbacks.deviceError?.('Could not refresh audio devices')) }
   private opus?: CallOpus
+  private voiceCompressor = new VoiceCompressor({ sampleRate: 48000 })
   private videoEncoder?: VideoEncoder
   private videoDecoder?: VideoDecoder
   private decoderInit?: VideoDecoderInit
@@ -94,6 +96,7 @@ export class BrowserCallMedia {
     this.quality = quality
     this.deviceSelection = { microphone: devices.microphone ?? '', speaker: devices.speaker ?? '', camera: devices.camera ?? '' }
     this.cameraFacing = 'user'
+    this.voiceCompressor.reset()
     this.adaptation = new CallAdaptation(callEncoding(quality).maxBitrate)
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioWorkletNode) throw new Error('Microphone unavailable. Open Iris in a secure, up-to-date browser.')
     if (video) {
@@ -137,6 +140,7 @@ export class BrowserCallMedia {
         // same call clock as video instead of accumulating a permanent offset.
         const timestamp = Math.max(0, Math.round((performance.now() - this.epoch) * 1000 - captureAge * 1000000))
         const seq = this.audioSeq++ >>> 0
+        this.voiceCompressor.processInPlace(pcm)
         const bytes = opus.encode(pcm)
         // RFC 6716 / libopus DTX emits 1-2 byte silence stubs; suppress them on the wire
         // while keeping sequence numbers monotonic so old/new receivers rebase cleanly.
