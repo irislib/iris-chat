@@ -251,3 +251,18 @@ background notifications, or public message-server availability.
 ## Source
 
 [View source on decentralized git](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/iris-chat)
+
+## Contributing
+
+Pull requests on [Hashtree Git](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/iris-chat)
+are preferred. Push your branch to your own fork, then open the pull request:
+
+```sh
+git remote add fork htree://self/iris-chat
+git push -u fork <branch>
+htree pr create htree://npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/iris-chat \
+  --title "Short title" --description "Details" \
+  --branch <branch> --clone-url htree://<your-npub>/iris-chat
+```
+
+[GitHub pull requests](https://github.com/irislib/iris-chat/pulls) are also fine.
