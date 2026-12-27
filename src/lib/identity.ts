@@ -1,3 +1,4 @@
+import { containsSecretKey, SECRET_KEY_NAME_ERROR } from '@iris/identity'
 import { buildProfileDraft } from '@iris/profile-events'
 import { signedProfileHeads } from './deviceSyncRecordStore'
 import { verifiedProfileEvent } from './deviceSyncRecords'
@@ -191,15 +192,30 @@ export function clearStoredIdentity(): void {
   }
 }
 
+function sanitizeDisplayName(displayName: string | null | undefined): string | null {
+  const trimmed = displayName?.trim() || null
+  if (!trimmed || containsSecretKey(trimmed)) return null
+  return trimmed
+}
+
+function assertSafeDisplayName(displayName: string | null | undefined): string | null {
+  if (containsSecretKey(displayName)) {
+    throw new Error(SECRET_KEY_NAME_ERROR)
+  }
+  return displayName?.trim() || null
+}
+
 function resolveLocalProfileName(pubkey: string): string | null {
   const localProfile = getLocalProfile()
   if (!localProfile || localProfile.pubkey !== pubkey) return null
-  return localProfile.display_name || localProfile.name || null
+  return sanitizeDisplayName(localProfile.display_name) ?? sanitizeDisplayName(localProfile.name)
 }
 
 function publishFreshProfile(pubkey: string, displayName: string, signer: SecretKeySigner | SharedLoginSigner): void {
-  saveLocalProfile(pubkey, displayName)
-  const event = new AppEvent(client, buildProfileDraft(null, { name: displayName, display_name: displayName }))
+  const safeName = sanitizeDisplayName(displayName)
+  if (!safeName) return
+  saveLocalProfile(pubkey, safeName)
+  const event = new AppEvent(client, buildProfileDraft(null, { name: safeName, display_name: safeName }))
   void event.sign(signer).then(async () => {
     if (get(identity)?.pubkey !== pubkey) return
     await event.publish()
@@ -214,7 +230,7 @@ function activateSharedAccount(
 ): void {
   const normalizedPubkey = account.pubkey.trim().toLowerCase()
   const signer = new SharedLoginSigner(normalizedPubkey, sharedLogin.createEventSigner(normalizedPubkey))
-  const resolvedDisplayName = displayName?.trim() || account.name?.trim() || null
+  const resolvedDisplayName = sanitizeDisplayName(displayName) ?? sanitizeDisplayName(account.name)
 
   client.runtime.setAccount(normalizedPubkey)
   client.signer = signer
@@ -243,6 +259,7 @@ async function activateLocalPrivkey(
   persistSelection = false,
 ): Promise<void> {
   const normalized = privkeyHex.trim().toLowerCase()
+  const safeDisplayName = sanitizeDisplayName(displayName)
   const signer = new SecretKeySigner(normalized)
   const user = await signer.user()
 
@@ -253,15 +270,15 @@ async function activateLocalPrivkey(
   identity.set({
     pubkey: user.pubkey,
     signer,
-    displayName,
+    displayName: safeDisplayName,
     isNip07: false,
     isSharedLogin: false,
     isLinkedDevice: false,
     freshlyGenerated,
   })
 
-  if (freshlyGenerated && displayName) {
-    publishFreshProfile(user.pubkey, displayName, signer)
+  if (freshlyGenerated && safeDisplayName) {
+    publishFreshProfile(user.pubkey, safeDisplayName, signer)
   }
 
   saveIdentity(normalized)
@@ -306,7 +323,7 @@ export async function loginWithPrivkey(
 ): Promise<void> {
   const normalized = privkeyHex.trim().toLowerCase()
   if (!/^[0-9a-f]{64}$/.test(normalized)) throw new Error('Invalid secret key')
-  const trimmedName = displayName?.trim() || null
+  const trimmedName = assertSafeDisplayName(displayName)
   if (!options.localOnly && isSharedLoginEnabled()) {
     const secretBytes = hexToBytes(normalized)
     let nsec: string
@@ -321,7 +338,7 @@ export async function loginWithPrivkey(
       return
     }
   }
-  await activateLocalPrivkey(normalized, displayName, freshlyGenerated, true)
+  await activateLocalPrivkey(normalized, trimmedName, freshlyGenerated, true)
 }
 
 export async function loginWithSharedAccount(
@@ -332,7 +349,7 @@ export async function loginWithSharedAccount(
   const normalizedPubkey = pubkey.trim().toLowerCase()
   const sharedClient = getSharedLoginClient()
   const verifiedPubkey = await sharedClient.getPublicKey(normalizedPubkey)
-  const trimmedName = displayName?.trim() || null
+  const trimmedName = sanitizeDisplayName(displayName)
   activateSharedAccount({ pubkey: verifiedPubkey, name: trimmedName ?? undefined }, trimmedName, freshlyGenerated)
   await sharedLogin.selectSharedAccount(verifiedPubkey, {
     ...(trimmedName ? { name: trimmedName } : {}),
@@ -341,7 +358,7 @@ export async function loginWithSharedAccount(
 }
 
 export async function createSharedIdentity(displayName: string | null = null): Promise<boolean> {
-  const trimmed = displayName?.trim() || undefined
+  const trimmed = assertSafeDisplayName(displayName) ?? undefined
   const account = await sharedLogin.createAccount(trimmed ? { name: trimmed } : {})
   if (!account) return false
   activateSharedAccount(account, trimmed ?? account.name ?? null, true)
@@ -349,6 +366,7 @@ export async function createSharedIdentity(displayName: string | null = null): P
 }
 
 export async function loginWithNip07(displayName: string | null = null): Promise<void> {
+  const trimmedName = assertSafeDisplayName(displayName)
   // Wait briefly for NIP-07 injection (handles slow extension/mocked environments)
   for (let i = 0; i < 10; i++) {
     if (hasNip07()) break
@@ -360,7 +378,6 @@ export async function loginWithNip07(displayName: string | null = null): Promise
 
   const signer = new ExtensionSigner(5000)
   const user = await signer.user()
-  const trimmedName = displayName?.trim() || null
 
   if (isSharedLoginEnabled()) {
     const account = await sharedLogin.registerExtension(
@@ -566,6 +583,9 @@ async function saveProfileEdit(input: ProfileEdit, currentIdentity: Identity | n
 
   if (input.name !== undefined && !name) {
     throw new Error('Name cannot be empty')
+  }
+  if (name && containsSecretKey(name)) {
+    throw new Error(SECRET_KEY_NAME_ERROR)
   }
   if (input.picture !== undefined && !picture) {
     throw new Error('Picture URL cannot be empty')

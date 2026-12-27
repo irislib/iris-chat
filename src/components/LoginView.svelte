@@ -1,7 +1,20 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { nip19 } from 'nostr-tools'
-  import { bytesToHex, createSharedIdentity, hasNip07, loginWithNip07, loginWithPrivkey, loginWithSharedAccount, generateNewIdentity } from '../lib/identity'
+  import { parseAccountKeyInput } from '@iris/identity'
+  import SignInModal, {
+    type SignInModalMode,
+    type SignInModalQuickAccount,
+  } from '@iris/svelte-ui/SignInModal.svelte'
+  import { containsSecretKey, type ImmediateKeyKind } from '@iris/svelte-ui/authInput'
+  import {
+    bytesToHex,
+    createSharedIdentity,
+    generateNewIdentity,
+    hasNip07,
+    loginWithNip07,
+    loginWithPrivkey,
+    loginWithSharedAccount,
+  } from '../lib/identity'
   import { isSharedLoginEnabled, sharedLogin, type SharedLoginAccount } from '../lib/sharedLogin'
   import { isLinkInvite, parseInviteFromHash } from '../lib/chat'
   import { getAnimalName } from '../lib/animalNames'
@@ -19,25 +32,42 @@
 
   let displayName = $state('')
   let loading = $state(false)
-  let error = $state('')
-  let inputEl = $state<HTMLInputElement | null>(null)
-  let secretKey = $state('')
-  let secretInputEl = $state<HTMLInputElement | null>(null)
+  let removingAccount = $state(false)
+  let externalError = $state('')
+  let containerEl = $state<HTMLDivElement | null>(null)
   let sharedAccounts = $state<SharedLoginAccount[]>([])
+  let mode = $state<SignInModalMode>('create-profile')
+  let showSigner = $state(false)
 
   const supportsNip07 = hasNip07()
   const inviteFromUrl = parseInviteFromHash()
   const isLinkInviteInUrl = isLinkInvite(inviteFromUrl)
   let hasInviteInUrl = $derived(hasInvite ?? (!!inviteFromUrl && !isLinkInviteInUrl))
-  let mode = $state<'login' | 'existing' | 'secret' | 'signer'>('login')
+  let createSubmitLabel = $derived(groupInvite ? 'Join Group' : hasInviteInUrl ? 'Join Chat' : 'Go')
+  let createBusyLabel = $derived(groupInvite || hasInviteInUrl ? 'Joining…' : 'Starting…')
+
+  let quickAccounts = $derived<SignInModalQuickAccount[]>(
+    sharedAccounts.map((account) => {
+      const label = account.name || getAnimalName(account.pubkey)
+      return {
+        id: account.pubkey,
+        name: label,
+        avatarKey: account.pubkey,
+        actionLabel: 'Continue',
+        removable: true,
+        removeLabel: `Remove ${label} from Iris Login`,
+      }
+    }),
+  )
 
   export async function focusName() {
     await tick()
     // Native dialog closing restores focus after the click's default action.
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0
-    if (!isTouchDevice && inputEl && mode === 'login') {
-      inputEl.focus()
+    if (!isTouchDevice && !showSigner && mode === 'create-profile') {
+      const input = containerEl?.querySelector<HTMLInputElement>('[data-testid="create-profile-name"]')
+      input?.focus()
     }
   }
 
@@ -50,218 +80,225 @@
     }
   })
 
-  async function showSecretKeyLogin() {
-    error = ''
-    mode = 'secret'
-    await tick()
-    secretInputEl?.focus()
-  }
-
-  async function handleSecretKeyLogin() {
-    if (loading || !secretKey.trim()) return
+  async function handleSecretKeyLogin(
+    rawKey: string,
+    _kind: ImmediateKeyKind | null,
+    signal: AbortSignal,
+  ): Promise<boolean | void> {
+    externalError = ''
     loading = true
-    error = ''
     try {
-      let key = secretKey.trim()
-      if (key.toLowerCase().startsWith('nsec1')) {
-        const decoded = nip19.decode(key)
-        if (decoded.type !== 'nsec') throw new Error('Invalid secret key')
-        key = bytesToHex(decoded.data)
+      const parsed = parseAccountKeyInput(rawKey, { allowPublicKey: false, hexMode: 'secret' })
+      if (!parsed || parsed.kind !== 'secret') {
+        throw new Error('Enter a valid secret key (nsec or hex).')
       }
-      await loginWithPrivkey(key.toLowerCase())
-      secretKey = ''
+      let hex: string
+      try {
+        hex = bytesToHex(parsed.secretKey)
+      } finally {
+        parsed.secretKey.fill(0)
+      }
+      await loginWithPrivkey(hex)
+      if (signal.aborted) return false
       onlogin()
     } catch {
       // Decoder errors can include the input. Never echo a secret key.
-      error = 'Enter a valid secret key (nsec or hex).'
+      throw new Error('Enter a valid secret key (nsec or hex).')
     } finally {
       loading = false
     }
   }
 
-  async function handleNip07Login() {
+  async function handleNip07Login(signal: AbortSignal): Promise<boolean | void> {
+    externalError = ''
     loading = true
-    error = ''
     try {
-      await loginWithNip07(displayName || null)
+      const safeName = displayName && !containsSecretKey(displayName) ? displayName : null
+      await loginWithNip07(safeName)
+      if (signal.aborted) return false
       onlogin()
     } catch (e) {
-      error = getErrorMessage(e, 'Failed to login with extension')
+      throw new Error(getErrorMessage(e, 'Failed to login with extension'))
     } finally {
       loading = false
     }
   }
 
-  async function handleSharedAccountLogin(account: SharedLoginAccount) {
-    if (loading) return
+  async function handleSharedAccountLogin(
+    quickAccount: SignInModalQuickAccount,
+    signal: AbortSignal,
+  ): Promise<boolean | void> {
+    const account = sharedAccounts.find((item) => item.pubkey === quickAccount.id)
+    if (!account) return false
+    externalError = ''
     loading = true
-    error = ''
     try {
       await loginWithSharedAccount(account.pubkey, account.name || null, false)
+      if (signal.aborted) return false
       onlogin()
     } catch (e) {
-      error = getErrorMessage(e, 'Failed to sign in with Iris Login')
+      throw new Error(getErrorMessage(e, 'Failed to sign in with Iris Login'))
     } finally {
       loading = false
     }
   }
 
-  async function handleRemoveSharedAccount(account: SharedLoginAccount) {
-    if (loading) return
+  async function handleRemoveSharedAccount(quickAccount: SignInModalQuickAccount) {
+    if (loading || removingAccount) return
+    const account = sharedAccounts.find((item) => item.pubkey === quickAccount.id)
+    if (!account) return
     const label = account.name || getAnimalName(account.pubkey)
     if (!confirm(`Remove ${label} from Iris Login?\n\nMake sure you have backed up your secret key before removing this profile from login.iris.to.`)) {
       return
     }
-    loading = true
-    error = ''
+    removingAccount = true
+    externalError = ''
     try {
       const removed = await sharedLogin.removeAccount(account.pubkey)
       if (!removed) {
-        error = 'Could not remove profile from Iris Login.'
+        externalError = 'Could not remove profile from Iris Login.'
         return
       }
       sharedAccounts = sharedAccounts.filter((item) => item.pubkey !== account.pubkey)
     } catch (e) {
-      error = getErrorMessage(e, 'Failed to remove profile from Iris Login')
+      externalError = getErrorMessage(e, 'Failed to remove profile from Iris Login')
     } finally {
-      loading = false
+      removingAccount = false
     }
   }
 
-  async function handleGenerateIdentity() {
+  async function handleGenerateIdentity(name: string, signal: AbortSignal): Promise<boolean | void> {
+    externalError = ''
     loading = true
-    error = ''
     try {
-      if (isSharedLoginEnabled() && await createSharedIdentity(displayName || null)) {
+      const trimmed = name.trim() || null
+      if (isSharedLoginEnabled() && await createSharedIdentity(trimmed)) {
+        if (signal.aborted) return false
         onlogin()
         return
       }
       const { privkey } = generateNewIdentity()
-      await loginWithPrivkey(privkey, displayName || null, true, { localOnly: true })
+      await loginWithPrivkey(privkey, trimmed, true, { localOnly: true })
+      if (signal.aborted) return false
       onlogin()
     } catch (e) {
-      error = getErrorMessage(e, 'Failed to generate identity')
+      throw new Error(getErrorMessage(e, 'Failed to generate identity'))
     } finally {
       loading = false
     }
   }
 
+  function openSignerLogin() {
+    if (loading || removingAccount) return
+    externalError = ''
+    showSigner = true
+  }
 </script>
 
-<div class="w-full max-w-md mx-auto p-6 bg-surface rounded-2xl shadow-xl">
-  {#if mode === 'signer'}
-    <SignerLogin {onlogin} onback={() => mode = 'existing'} />
-  {:else if mode === 'secret'}
-    <form class="space-y-4" onsubmit={event => { event.preventDefault(); void handleSecretKeyLogin() }}>
-      <h2 class="text-2xl font-bold text-white text-center">Log in with secret key</h2>
-      <div>
-        <label for="secretKey" class="block text-sm text-gray-400 mb-1">Secret key</label>
-        <input
-          id="secretKey"
-          type="password"
-          bind:this={secretInputEl}
-          bind:value={secretKey}
-          placeholder="nsec or hex"
-          class="input-field"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-          disabled={loading}
-        />
-      </div>
-      {#if error}<div role="alert" class="text-red-400 text-sm">{error}</div>{/if}
-      <button type="submit" class="btn-primary w-full" disabled={loading || !secretKey.trim()}>
-        {loading ? 'Logging in…' : 'Log in'}
-      </button>
-      <button type="button" class="btn-ghost w-full" disabled={loading} onclick={() => { secretKey = ''; error = ''; mode = 'existing' }}>Back</button>
-    </form>
-  {:else if mode === 'existing'}
-    <div class="space-y-4">
-      <h2 class="text-2xl font-bold text-white text-center">Existing profile</h2>
-      {#if error}<div role="alert" class="text-red-400 text-sm">{error}</div>{/if}
-      <div class="space-y-3">
-        {#if supportsNip07}
-          <button class="btn-secondary w-full flex items-center justify-center gap-2" onclick={handleNip07Login} disabled={loading}>
-            <span class="i-carbon-wallet"></span>
-            Login with Extension
-          </button>
-        {/if}
-        <button class="btn-secondary w-full flex items-center justify-center gap-2" onclick={showSecretKeyLogin} disabled={loading}>
-          <span class="i-carbon-password"></span>
-          Log in with secret key
-        </button>
-        <button class="btn-secondary w-full flex items-center justify-center gap-2" onclick={() => { error = ''; mode = 'signer' }} disabled={loading}>
-          <span class="i-carbon-devices"></span>
+<div bind:this={containerEl} class="login-card w-full max-w-md mx-auto p-6 bg-surface rounded-2xl shadow-xl">
+  {#if showSigner}
+    <SignerLogin {onlogin} onback={() => { showSigner = false; mode = 'sign-in' }} />
+  {:else}
+    <SignInModal
+      modal={false}
+      bind:mode
+      bind:nameValue={displayName}
+      onModeChange={() => { externalError = '' }}
+      createTitle="Create profile"
+      signInTitle="Sign in"
+      nameLabel="Your name"
+      nameOptionalLabel="(optional)"
+      showNameLabel={true}
+      namePlaceholder="Name"
+      {createSubmitLabel}
+      {createBusyLabel}
+      alreadyHaveAccountLabel="Already have a profile?"
+      signInSwitchLabel="Sign in"
+      dontHaveAccountLabel="Don’t have a profile?"
+      createSwitchLabel="Create a profile"
+      busy={removingAccount}
+      error={externalError}
+      {quickAccounts}
+      showQuickAccountsInCreate={true}
+      onSelectQuickAccount={handleSharedAccountLogin}
+      onRemoveQuickAccount={handleRemoveSharedAccount}
+      extensionAvailable={supportsNip07}
+      extensionLabel="Login with Extension"
+      onExtensionLogin={handleNip07Login}
+      onCreateProfile={handleGenerateIdentity}
+      onKeyLogin={handleSecretKeyLogin}
+      allowPublicKey={false}
+      allowHexKey={true}
+      hexMode="secret"
+      keyLabel="Secret key"
+      keyPlaceholder="Paste secret key (nsec or hex)"
+      showKeySubmitButton={true}
+      keySubmitLabel="Log in"
+      keyBusyLabel="Logging in…"
+    >
+      {#snippet createBeforeSubmit()}
+        {#if inviteTitle}<p class="text-center text-gray-300 m-0">{inviteTitle}</p>{/if}
+      {/snippet}
+      {#snippet signInMethods()}
+        <button
+          type="button"
+          class="iris-chat-signin-method"
+          onclick={openSignerLogin}
+          disabled={loading || removingAccount}
+        >
+          <span class="i-carbon-devices" aria-hidden="true"></span>
           Link this device
         </button>
-        <button class="btn-ghost w-full" disabled={loading} onclick={() => { error = ''; mode = 'login'; void focusName() }}>Back</button>
-      </div>
-    </div>
-  {:else}
-    <div class="space-y-4">
-      <div>
-        <label for="displayName" class="block text-sm text-gray-400 mb-1">
-          Your name (optional)
-        </label>
-        <input
-          id="displayName"
-          type="text"
-          bind:this={inputEl}
-          bind:value={displayName}
-          placeholder="Name"
-          class="input-field"
-          disabled={loading}
-          onkeydown={(e) => e.key === 'Enter' && handleGenerateIdentity()}
-        />
-      </div>
-
-      {#if inviteTitle}<p class="text-center text-gray-300">{inviteTitle}</p>{/if}
-      {#if error}
-        <div class="p-3 bg-red-900/30 border border-red-700 rounded-lg text-red-400 text-sm">
-          {error}
-        </div>
-      {/if}
-
-      <div class="space-y-3 pt-2">
-        {#each sharedAccounts as account (account.pubkey)}
-          {@const accountLabel = account.name || getAnimalName(account.pubkey)}
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              class="btn-secondary flex-1 min-w-0 flex items-center justify-center gap-2"
-              onclick={() => handleSharedAccountLogin(account)}
-              disabled={loading}
-            >
-              <span class="truncate">Continue as {accountLabel}</span>
-            </button>
-            <button
-              type="button"
-              class="btn-ghost px-3 text-gray-400 hover:text-red-400 shrink-0"
-              onclick={() => void handleRemoveSharedAccount(account)}
-              disabled={loading}
-              aria-label={`Remove ${accountLabel} from Iris Login`}
-              title="Remove from Iris Login"
-            >
-              <span class="i-carbon-trash-can text-base" aria-hidden="true"></span>
-            </button>
-          </div>
-        {/each}
-        <button
-          class="btn-primary w-full flex items-center justify-center"
-          onclick={handleGenerateIdentity}
-          disabled={loading}
-        >
-          {groupInvite ? 'Join Group' : hasInviteInUrl ? 'Join Chat' : 'Go'}
-        </button>
-
-        <button
-          class="btn-ghost w-full flex items-center justify-center gap-2"
-          onclick={() => { error = ''; mode = 'existing' }}
-          disabled={loading}
-        >
-          Already have a profile?
-        </button>
-      </div>
-    </div>
+      {/snippet}
+    </SignInModal>
   {/if}
 </div>
+
+<style>
+  .login-card {
+    --surface: rgb(var(--color-surface));
+    --surface-raised: rgb(var(--color-surface-light));
+    --text: rgb(var(--color-text));
+    --text-muted: rgb(var(--color-muted));
+    --accent: rgb(var(--color-primary));
+    --accent-contrast: #ffffff;
+    --control-bg: rgb(var(--color-control));
+    --control-hover: rgb(var(--color-control-hover));
+    --control-border: rgb(var(--color-surface-lighter));
+    --line: rgb(var(--color-surface-lighter));
+    --danger-text: #f87171;
+  }
+
+  :global(html[data-theme='light']) .login-card {
+    --danger-text: #dc2626;
+  }
+
+  .iris-chat-signin-method {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.9rem;
+    padding: 0.6rem 1.25rem;
+    border: 1px solid var(--control-border);
+    border-radius: 999px;
+    background: var(--control-bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 140ms ease, opacity 140ms ease;
+  }
+
+  .iris-chat-signin-method:hover:not(:disabled) {
+    background: var(--control-hover);
+  }
+
+  .iris-chat-signin-method:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+</style>
